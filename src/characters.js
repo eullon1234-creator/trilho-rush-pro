@@ -73,12 +73,13 @@ export function buildHeroine(tex) {
   torsoMesh.castShadow = true;
   torso.add(torsoMesh);
 
-  // Painel frontal nítido com "Fé, hoje e sempre."
+  // Painel frontal curvado com "Fé, hoje e sempre." abraçando o tronco
   const shirtPatch = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.42, 0.46),
+    new THREE.CylinderGeometry(0.224, 0.204, 0.52, 18, 1, true, -Math.PI * 0.34, Math.PI * 0.68),
     shirtFrontMat
   );
-  shirtPatch.position.set(0, 0.29, 0.175);
+  shirtPatch.position.set(0, 0.28, 0.002);
+  shirtPatch.scale.set(1.055, 1, 0.79);
   torso.add(shirtPatch);
 
   // Pescoço
@@ -110,37 +111,47 @@ export function buildHeroine(tex) {
   blinkMesh.visible = false;
   headGroup.add(blinkMesh);
 
-  // Topo do cabelo inclinado para trás para deixar a testa, sobrancelhas, olhos e sorriso totalmente abertos!
+  // Topo do cabelo bem arredondado sem frestas na lateral/trás
   const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.325, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    new THREE.SphereGeometry(0.326, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.54),
     hairMat
   );
-  hairCap.position.set(0, 0.055, -0.045);
-  hairCap.rotation.x = -0.44;
-  hairCap.scale.set(1.03, 1.0, 1.04);
+  hairCap.position.set(0, 0.048, -0.052);
+  hairCap.rotation.x = -0.36;
+  hairCap.scale.set(1.03, 1.0, 1.05);
   hairCap.castShadow = true;
   headGroup.add(hairCap);
 
-  // Mechas laterais arredondadas repicadas enquadrando as bochechas (nunca cobrindo o rosto!)
+  // Cobertura traseira do crânio (elimina qualquer fresta cinza vista de costas!)
+  const hairBackCrown = new THREE.Mesh(new THREE.SphereGeometry(0.305, 18, 14), hairMat);
+  hairBackCrown.position.set(0, 0.0, -0.085);
+  hairBackCrown.scale.set(1.02, 1.0, 0.96);
+  hairBackCrown.castShadow = true;
+  headGroup.add(hairBackCrown);
+
+  // Mechas laterais suaves afinando em direção aos ombros (sem efeito tubo grosso!)
   for (const s of [-1, 1]) {
-    const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.34, 6, 10), hairMat);
-    sideLock.position.set(s * 0.295, -0.08, 0.06);
-    sideLock.rotation.z = s * -0.1;
+    const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.34, 6, 10), hairMat);
+    sideLock.position.set(s * 0.268, -0.1, 0.04);
+    sideLock.rotation.z = s * -0.16;
+    sideLock.scale.set(0.84, 1.0, 0.78);
     sideLock.castShadow = true;
     headGroup.add(sideLock);
 
-    const earLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.3, 6, 10), hairHiMat);
-    earLock.position.set(s * 0.27, -0.1, -0.08);
+    const earLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.3, 6, 10), hairHiMat);
+    earLock.position.set(s * 0.23, -0.13, -0.095);
+    earLock.rotation.z = s * -0.08;
+    earLock.scale.set(0.92, 1.0, 0.85);
     headGroup.add(earLock);
   }
 
-  // Cabelo traseiro liso e arredondado em 3 segmentos suaves (sem caixas ou pontas!)
+  // Cabelo traseiro liso e contínuo em 3 segmentos sobrepostos (sem vãos/panquecas!)
   const hairSegs = [];
   let hairParent = headGroup;
   const segSpecs = [
-    { w: 0.56, h: 0.36, d: 0.22, y: 0.02, z: -0.22 },
-    { w: 0.54, h: 0.34, d: 0.18, y: -0.28, z: -0.01 },
-    { w: 0.46, h: 0.28, d: 0.14, y: -0.26, z: -0.01 },
+    { rx: 0.275, ry: 0.26, rz: 0.13, y: -0.02, z: -0.175 },
+    { rx: 0.25,  ry: 0.25, rz: 0.11, y: -0.22, z: -0.015 },
+    { rx: 0.20,  ry: 0.21, rz: 0.09, y: -0.21, z: -0.01 },
   ];
   for (let i = 0; i < segSpecs.length; i++) {
     const sp = segSpecs[i];
@@ -149,13 +160,23 @@ export function buildHeroine(tex) {
     hairParent.add(piv);
 
     const drape = new THREE.Mesh(
-      new THREE.SphereGeometry(0.5, 18, 12),
+      new THREE.SphereGeometry(1, 16, 12),
       i === 1 ? hairHiMat : hairMat
     );
-    drape.scale.set(sp.w, sp.h, sp.d);
-    drape.position.y = -sp.h * 0.42;
+    drape.scale.set(sp.rx, sp.ry, sp.rz);
+    drape.position.y = -sp.ry * 0.55;
     drape.castShadow = true;
     piv.add(drape);
+
+    // Pequeno acabamento suave nos ombros/pontas para silhueta de anime/cartoon limpa
+    if (i < 2) {
+      for (const s of [-1, 1]) {
+        const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.055 - i * 0.01, 0.24, 5, 8), i === 0 ? hairMat : hairHiMat);
+        strand.position.set(s * (0.16 - i * 0.03), -sp.ry * 0.65, 0.01);
+        strand.rotation.z = s * -0.05;
+        piv.add(strand);
+      }
+    }
 
     hairSegs.push(piv);
     hairParent = piv;
@@ -304,6 +325,29 @@ export function buildHeroine(tex) {
   underGlow.position.y = -0.06;
   board.add(underGlow);
 
+  // Sombra de contato projetada no chão (essencial para leitura precisa de pulo e rampa!)
+  const shadowBlobMat = new THREE.MeshBasicMaterial({
+    map: tex.glow,
+    color: 0x0f172a,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  const shadowBlob = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), shadowBlobMat);
+  shadowBlob.rotation.x = -Math.PI * 0.5;
+  shadowBlob.position.y = 0.04;
+  root.add(shadowBlob);
+
+  // Anel suave de invulnerabilidade (mantém heroína visível em vez de piscar apagando!)
+  const invulnRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.72, 0.055, 8, 24),
+    new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.72 })
+  );
+  invulnRing.rotation.x = Math.PI * 0.5;
+  invulnRing.position.y = 0.9;
+  invulnRing.visible = false;
+  root.add(invulnRing);
+
   function setBoardSkin(skin) {
     deckMat.color.setHex(skin.deck);
     deckMat.emissive.setHex(skin.deck);
@@ -315,7 +359,7 @@ export function buildHeroine(tex) {
   return {
     root, bodyPivot, hips, torso, headGroup, blinkMesh,
     hairSegs, armL, armR, legL, legR,
-    jetpack, flames, board, setBoardSkin,
+    jetpack, flames, board, shadowBlob, invulnRing, setBoardSkin,
     setSuperShoes(on) {
       legL.glowPad.visible = on;
       legR.glowPad.visible = on;
@@ -325,14 +369,36 @@ export function buildHeroine(tex) {
       const blinkOn = (time % 4.2) > 4.06;
       blinkMesh.visible = blinkOn;
 
+      // Sombra de contato acompanha o chão abaixo da heroína
+      const heightAbove = Math.max(0, state.y - state.groundY);
+      const blobScale = Math.max(0.35, 1.0 - heightAbove * 0.14);
+      shadowBlob.position.y = state.groundY - state.y + 0.04;
+      shadowBlob.scale.setScalar(blobScale);
+      shadowBlobMat.opacity = Math.max(0.12, 0.44 - heightAbove * 0.055);
+      shadowBlob.visible = state.mode !== 'menu';
+
+      // Anel de proteção (invulnerabilidade)
+      if (state.invuln > 0 && state.mode === 'playing') {
+        invulnRing.visible = true;
+        const pulse = 1 + Math.sin(time * 20) * 0.12;
+        invulnRing.scale.setScalar(pulse);
+        invulnRing.material.opacity = 0.35 + Math.sin(time * 18) * 0.25;
+      } else {
+        invulnRing.visible = false;
+      }
+
+      // Squash & stretch visual (não altera hitbox!)
+      bodyPivot.scale.set(state.squashX || 1, state.squashY || 1, state.squashX || 1);
+
       const phase = state.runPhase;
-      const sway = state.laneVel * 0.032;
+      const sway = Math.max(-0.34, Math.min(0.34, state.laneVel * 0.028));
 
       if (state.mode === 'menu') {
         // Apresentação carismática girando suavemente de frente pro jogador!
         bodyPivot.rotation.set(0, Math.sin(time * 0.85) * 0.42, 0);
         hips.position.y = 0.92 + Math.abs(Math.sin(time * 3.2)) * 0.04;
         torso.rotation.set(0.05, Math.sin(time * 1.6) * 0.08, 0);
+        headGroup.rotation.set(0, Math.sin(time * 1.1) * 0.12, 0);
         armL.sh.rotation.set(-0.2 + Math.sin(time * 3.2) * 0.15, 0, -0.2);
         armL.elbow.rotation.x = -0.5;
         // Acena levemente com a mão direita!
@@ -349,6 +415,21 @@ export function buildHeroine(tex) {
         return;
       }
 
+      if (state.mode === 'gameover') {
+        // Pose de susto/tropeço dramática no lugar da batida
+        bodyPivot.rotation.set(-0.25, Math.PI, Math.sin(time * 18) * 0.05);
+        hips.position.y = 0.68;
+        torso.rotation.set(0.35, 0, 0);
+        headGroup.rotation.set(-0.2, Math.sin(time * 14) * 0.12, 0);
+        legL.hip.rotation.set(-0.5, 0, 0.18); legL.knee.rotation.x = 0.85;
+        legR.hip.rotation.set(0.25, 0, -0.18); legR.knee.rotation.x = 0.65;
+        armL.sh.rotation.set(-0.9, 0, -0.65); armL.elbow.rotation.x = -0.6;
+        armR.sh.rotation.set(-0.9, 0, 0.65); armR.elbow.rotation.x = -0.6;
+        jetpack.visible = false;
+        board.visible = false;
+        return;
+      }
+
       // Em jogo, vira de costas correndo para -Z!
       jetpack.visible = state.jetpack > 0;
       board.visible = state.board > 0;
@@ -358,6 +439,8 @@ export function buildHeroine(tex) {
           fl.scale.set(1, k, 1);
         });
       }
+
+      headGroup.rotation.set(0, -sway * 0.55, 0);
 
       if (state.rolling > 0) {
         // Rolamento atlético 360° para frente!
@@ -375,9 +458,9 @@ export function buildHeroine(tex) {
 
       if (state.board > 0) {
         // Pose estilosa surfando na prancha!
-        bodyPivot.rotation.set(0.08, Math.PI - 0.58, sway * 1.3);
+        bodyPivot.rotation.set(0.08, Math.PI - 0.58, sway * 1.35);
         hips.position.y = 1.04 + Math.sin(time * 6) * 0.04;
-        torso.rotation.set(0.14, 0.35, -state.laneVel * 0.035);
+        torso.rotation.set(0.14, 0.35, -state.laneVel * 0.032);
         legL.hip.rotation.set(-0.25, 0, 0.16); legL.knee.rotation.x = 0.5;
         legR.hip.rotation.set(0.22, 0, -0.16); legR.knee.rotation.x = 0.42;
         armL.sh.rotation.set(0.1, 0, -0.9); armL.elbow.rotation.x = -0.35;
@@ -405,7 +488,7 @@ export function buildHeroine(tex) {
       bodyPivot.rotation.set(0, Math.PI, sway);
       if (state.airborne) {
         hips.position.y = 0.96;
-        torso.rotation.set(0.2, 0, 0);
+        torso.rotation.set(0.22, 0, 0);
         legL.hip.rotation.x = -0.72; legL.knee.rotation.x = 1.15;
         legR.hip.rotation.x = 0.38; legR.knee.rotation.x = 0.8;
         armL.sh.rotation.set(-0.85, 0, -0.52); armL.elbow.rotation.x = -0.6;
@@ -415,14 +498,14 @@ export function buildHeroine(tex) {
         const s = Math.sin(phase);
         const c = Math.cos(phase);
         hips.position.y = 0.9 + Math.abs(c) * 0.1;
-        torso.rotation.set(0.18, s * 0.12, state.stumble > 0 ? Math.sin(time * 28) * 0.12 : 0);
-        legL.hip.rotation.x = s * 0.85;
-        legL.knee.rotation.x = Math.max(0.05, -s * 0.9 + 0.35);
-        legR.hip.rotation.x = -s * 0.85;
-        legR.knee.rotation.x = Math.max(0.05, s * 0.9 + 0.35);
-        armL.sh.rotation.set(-s * 0.82, 0, -0.14);
+        torso.rotation.set(0.2, s * 0.12, state.stumble > 0 ? Math.sin(time * 28) * 0.12 : 0);
+        legL.hip.rotation.x = s * 0.88;
+        legL.knee.rotation.x = Math.max(0.05, -s * 0.92 + 0.35);
+        legR.hip.rotation.x = -s * 0.88;
+        legR.knee.rotation.x = Math.max(0.05, s * 0.92 + 0.35);
+        armL.sh.rotation.set(-s * 0.85, 0, -0.14);
         armL.elbow.rotation.x = -0.85 - Math.max(0, s) * 0.3;
-        armR.sh.rotation.set(s * 0.82, 0, 0.14);
+        armR.sh.rotation.set(s * 0.85, 0, 0.14);
         armR.elbow.rotation.x = -0.85 - Math.max(0, -s) * 0.3;
         // Física orgânica do cabelo liso!
         for (let i = 0; i < hairSegs.length; i++) {
@@ -500,16 +583,17 @@ export function buildGuard() {
   flashBody.position.set(0.06, -0.48, 0.16);
   armR.add(flashBody);
 
+  const beamMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.11, side: THREE.DoubleSide, depthWrite: false });
   const beam = new THREE.Mesh(
-    new THREE.ConeGeometry(0.95, 3.6, 14, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false })
+    new THREE.ConeGeometry(0.62, 2.2, 12, 1, true),
+    beamMat
   );
   beam.rotation.x = -Math.PI * 0.5;
-  beam.position.set(0.06, -0.48, 2.08);
+  beam.position.set(0.06, -0.48, 1.38);
   armR.add(beam);
 
   return {
-    root,
+    root, beam, beamMat,
     animate(phase) {
       const s = Math.sin(phase);
       hips.position.y = 0.86 + Math.abs(Math.cos(phase)) * 0.09;

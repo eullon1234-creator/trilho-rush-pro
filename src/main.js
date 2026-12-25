@@ -23,9 +23,11 @@ const ui = {
   newRecordBadge: $('newRecordBadge'), crashReason: $('crashReason'),
   endScore: $('endScore'), endCoins: $('endCoins'), endBest: $('endBest'),
   endDist: $('endDist'), endSpeed: $('endSpeed'), endBank: $('endBank'),
+  vignette: $('hitVignette'),
 };
 
-ui.portraitChip.innerHTML = `<img src="${ASSETS.portrait}" alt="Retrato cartoon" class="w-full h-full object-cover object-top" />`;
+// Fix: index.html has no Tailwind CSS; apply explicit inline styles so portrait frames the face cleanly
+ui.portraitChip.innerHTML = `<img src="${ASSETS.portrait}" alt="Retrato cartoon" style="width:100%;height:100%;object-fit:cover;object-position:50% 18%;display:block;" />`;
 
 const STORE_KEY = 'trilho_rush_pro_v1';
 let save = { best: 0, coins: 0, ownedBoards: ['neon'], activeBoard: 'neon' };
@@ -40,36 +42,39 @@ const sfx = new SoundEngine();
 // ================== SETUP THREE.JS ==================
 const canvas = $('gameCanvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') || Math.min(window.innerWidth, window.innerHeight) < 600;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 
 const scene = new THREE.Scene();
-const fog = new THREE.FogExp2(0x8fd8ff, 0.0068);
+const fog = new THREE.FogExp2(0x8fd8ff, 0.0066);
 scene.fog = fog;
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 340);
 
-// Iluminação vibrante com sombras suaves reais
-const hemi = new THREE.HemisphereLight(0xdff6ff, 0x64748b, 1.05);
+// Iluminação vibrante com sombras suaves e frustum otimizado para nitidez mobile
+const hemi = new THREE.HemisphereLight(0xdff6ff, 0x64748b, 1.08);
 scene.add(hemi);
 
 const sunLight = new THREE.DirectionalLight(0xfff6dc, 1.85);
-sunLight.position.set(16, 28, 18);
+sunLight.position.set(14, 26, 12);
+sunLight.target.position.set(0, 0, -14);
+scene.add(sunLight.target);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 90;
-sunLight.shadow.camera.left = -22;
-sunLight.shadow.camera.right = 22;
-sunLight.shadow.camera.top = 24;
-sunLight.shadow.camera.bottom = -24;
-sunLight.shadow.bias = -0.0006;
+sunLight.shadow.camera.far = 85;
+sunLight.shadow.camera.left = -12;
+sunLight.shadow.camera.right = 12;
+sunLight.shadow.camera.top = 18;
+sunLight.shadow.camera.bottom = -14;
+sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.52);
 rimLight.position.set(-14, 10, -24);
 scene.add(rimLight);
 
@@ -104,27 +109,88 @@ shockRing.visible = false;
 scene.add(shockRing);
 let shockTimer = 0;
 
-// ================== POOL DE PARTÍCULAS 3D ==================
-const pGeo = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-const particles = [];
-function burst(x, y, z, color, count = 10, spread = 6) {
+// ================== PARTÍCULAS VIA INSTANCEDMESH (1 DRAW CALL, ZERO GC) ==================
+const MAX_PARTICLES = 120;
+const pGeo = new THREE.OctahedronGeometry(0.11, 0);
+const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, depthWrite: false });
+const pInst = new THREE.InstancedMesh(pGeo, pMat, MAX_PARTICLES);
+pInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+pInst.frustumCulled = false;
+scene.add(pInst);
+
+const pDummy = new THREE.Object3D();
+const pColor = new THREE.Color();
+const pPool = [];
+for (let i = 0; i < MAX_PARTICLES; i++) {
+  pDummy.scale.setScalar(0);
+  pDummy.updateMatrix();
+  pInst.setMatrixAt(i, pDummy.matrix);
+  pPool.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, s: 1, life: 0, max: 0.4, drag: 0.98 });
+}
+pInst.instanceMatrix.needsUpdate = true;
+let pCursor = 0;
+
+function burst(x, y, z, color, count = 10, spread = 6, sizeScale = 1.0) {
+  pColor.setHex(color);
   for (let i = 0; i < count; i++) {
-    const m = new THREE.Mesh(pGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
-    m.position.set(x, y, z);
-    const s = 0.7 + Math.random() * 1.1;
-    m.scale.setScalar(s);
-    scene.add(m);
+    const pt = pPool[pCursor];
+    pCursor = (pCursor + 1) % MAX_PARTICLES;
     const a = Math.random() * Math.PI * 2;
     const sp = (0.35 + Math.random() * 0.8) * spread;
-    particles.push({
-      mesh: m,
-      vx: Math.cos(a) * sp,
-      vy: (0.4 + Math.random() * 1.1) * spread,
-      vz: Math.sin(a) * sp,
-      life: 0, max: 0.35 + Math.random() * 0.35,
-    });
+    pt.active = true;
+    pt.x = x; pt.y = y; pt.z = z;
+    pt.vx = Math.cos(a) * sp;
+    pt.vy = (0.4 + Math.random() * 1.05) * spread;
+    pt.vz = Math.sin(a) * sp;
+    pt.rx = Math.random() * Math.PI;
+    pt.ry = Math.random() * Math.PI;
+    pt.s = (0.65 + Math.random() * 0.95) * sizeScale;
+    pt.life = 0;
+    pt.max = 0.28 + Math.random() * 0.3;
+    pInst.setColorAt(pCursor === 0 ? MAX_PARTICLES - 1 : pCursor - 1, pColor);
   }
+  if (pInst.instanceColor) pInst.instanceColor.needsUpdate = true;
 }
+
+function updateParticles(dt, activeSpd) {
+  let dirty = false;
+  for (let i = 0; i < MAX_PARTICLES; i++) {
+    const pt = pPool[i];
+    if (!pt.active) continue;
+    dirty = true;
+    pt.life += dt;
+    if (pt.life >= pt.max) {
+      pt.active = false;
+      pDummy.scale.setScalar(0);
+      pDummy.updateMatrix();
+      pInst.setMatrixAt(i, pDummy.matrix);
+      continue;
+    }
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    pt.z += (pt.vz + activeSpd * 0.28) * dt;
+    pt.vy -= 22 * dt;
+    pt.rx += dt * 7;
+    pt.ry += dt * 5;
+    const frac = 1 - pt.life / pt.max;
+    pDummy.position.set(pt.x, pt.y, pt.z);
+    pDummy.rotation.set(pt.rx, pt.ry, 0);
+    pDummy.scale.setScalar(pt.s * frac);
+    pDummy.updateMatrix();
+    pInst.setMatrixAt(i, pDummy.matrix);
+  }
+  if (dirty) pInst.instanceMatrix.needsUpdate = true;
+}
+
+// Recuperação de perda de contexto WebGL (mobile/GPU reset)
+let contextLost = false;
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  contextLost = true;
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  contextLost = false;
+});
 
 // Resize responsivo mobile/desktop
 let W = 390, H = 844;
@@ -139,55 +205,127 @@ resize();
 
 // ================== ESTADO DO JOGO ==================
 const BASE_SPEED = 24;
-const MAX_SPEED = 52;
-const GRAVITY = 48;
-const JUMP_VEL = 17.5;
-const SUPER_JUMP_VEL = 24.2;
-const VIEW_DIST = 165;
-const ROLL_DUR = 0.68;
+const MAX_SPEED = 54;
+const GRAVITY = 50;
+const JUMP_VEL = 17.8;
+const SUPER_JUMP_VEL = 24.5;
+const VIEW_DIST = 170;
+const ROLL_DUR = 0.64;
+const COYOTE_DUR = 0.11;
+const BUFFER_DUR = 0.18;
 
 let mode = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover'
 let time = 0, distance = 0, score = 0, runCoins = 0, speed = BASE_SPEED;
-let boardsLeft = 3, shake = 0, toastTimer = 0, lastPatternZ = -35;
+let boardsLeft = 3, trauma = 0, shakeT = 0, toastTimer = 0, lastPatternZ = -35;
+let lastPat = -1;
 let lastTapMs = 0, hitStop = 0, camBank = 0, camFov = 62;
+let vignetteTimer = 0;
+let playElapsed = 0;
+let camRigX = 0, camRigY = 2.35, camRigZ = 5.6;
 let bufferedAction = null, bufferTimer = 0;
+let wasAirborne = false, fastFalling = false;
+let gameOverTimer = null;
+
+// Expose minimal read-only state for automated playtests
+window.__TRILHO__ = {
+  get mode() { return mode; },
+  get score() { return Math.floor(score); },
+  get coins() { return runCoins; },
+  get dist() { return Math.floor(distance); },
+  get lane() { return state.lane; },
+  get y() { return Number(state.y.toFixed(2)); },
+  get speed() { return Number(speed.toFixed(1)); },
+  get rendererInfo() {
+    return {
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+    };
+  },
+};
 
 const state = {
   mode: 'menu', lane: 0, prevLane: 0, x: 0, laneVel: 0, y: 0, vy: 0, groundY: 0,
-  airborne: false, rolling: 0, rollDur: ROLL_DUR, rollQueued: false,
-  stumble: 0, invuln: 0, guardDist: 3.1, runPhase: 0,
+  airborne: false, coyote: 0, rolling: 0, rollDur: ROLL_DUR, rollQueued: false,
+  stumble: 0, invuln: 0, guardDist: 4.8, runPhase: 0,
+  squashX: 1, squashY: 1,
   board: 0, magnet: 0, sneakers: 0, jetpack: 0, doublePts: 0,
 };
 
+// ================== MOEDAS VIA INSTANCEDMESH (1 DRAW CALL, ZERO GC) ==================
+const MAX_COINS = 140;
+const coinInst = new THREE.InstancedMesh(factory.coinGeo, factory.coinMat, MAX_COINS);
+coinInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+coinInst.frustumCulled = false;
+coinInst.count = 0;
+scene.add(coinInst);
+const cDummy = new THREE.Object3D();
+
 let obstacles = []; // { type, lane, z, len, mesh, speed, horned, hit, closeCalled }
-let coins = [];     // { x, y, z, mesh, phase, magneted }
+let coins = [];     // { x, y, z, rotY, phase, magneted }
 let powerups = [];  // { kind, lane, y, z, mesh, phase }
 
+function syncCoinsMesh() {
+  const n = Math.min(coins.length, MAX_COINS);
+  for (let i = 0; i < n; i++) {
+    const c = coins[i];
+    cDummy.position.set(c.x, c.y + Math.sin(c.phase) * 0.14, c.z);
+    cDummy.rotation.set(0, c.rotY, 0);
+    cDummy.scale.set(1, 1, 1);
+    cDummy.updateMatrix();
+    coinInst.setMatrixAt(i, cDummy.matrix);
+  }
+  coinInst.count = n;
+  coinInst.instanceMatrix.needsUpdate = true;
+}
+
 function clearEntities() {
-  for (const o of obstacles) scene.remove(o.mesh);
-  for (const c of coins) scene.remove(c.mesh);
-  for (const p of powerups) scene.remove(p.mesh);
+  for (const o of obstacles) {
+    scene.remove(o.mesh);
+    if (o.type.startsWith('train')) factory.releaseTrain(o.mesh);
+    else factory.releaseBarrier(o.mesh);
+  }
+  for (const p of powerups) { scene.remove(p.mesh); factory.releasePowerup(p.mesh); }
   obstacles = []; coins = []; powerups = [];
+  coinInst.count = 0;
+}
+
+function addTrauma(amount) {
+  trauma = Math.min(1, trauma + Math.max(0, amount));
+}
+
+function flashVignette(color = 'rgba(249,115,22,0.42)', dur = 0.28) {
+  if (!ui.vignette) return;
+  ui.vignette.style.background = `radial-gradient(circle, transparent 48%, ${color} 100%)`;
+  ui.vignette.style.opacity = '1';
+  vignetteTimer = dur;
+}
+
+function popEl(el) {
+  if (!el) return;
+  el.style.transform = 'scale(1.18)';
+  setTimeout(() => { el.style.transform = 'scale(1)'; }, 110);
 }
 
 function showToast(text, color = '#fde047') {
   ui.toastText.textContent = text;
   ui.toastText.style.color = color;
   ui.toast.style.opacity = '1';
-  toastTimer = 1.15;
+  ui.toast.style.transform = 'translateY(0) scale(1.06)';
+  setTimeout(() => { ui.toast.style.transform = 'translateY(0) scale(1)'; }, 120);
+  toastTimer = 1.1;
 }
 
-// ================== SPAWNER GARANTIDAMENTE JUSTO ==================
+// ================== SPAWNER GARANTIDAMENTE JUSTO (SEM REPETIÇÃO) ==================
 function addCoinLine(lane, zStart, count, spacing = 2.6, y = 0.95, arc = 0) {
   const cx = lane * LANE_W;
   for (let i = 0; i < count; i++) {
+    if (coins.length >= MAX_COINS) break;
     const t = count > 1 ? i / (count - 1) : 0;
-    const mesh = factory.makeCoin();
     const cy = y + (arc > 0 ? Math.sin(t * Math.PI) * arc : 0);
     const cz = zStart - i * spacing;
-    mesh.position.set(cx, cy, cz);
-    scene.add(mesh);
-    coins.push({ x: cx, y: cy, z: cz, mesh, phase: i * 0.45, magneted: false });
+    coins.push({ x: cx, y: cy, z: cz, rotY: i * 0.42, phase: i * 0.45, magneted: false });
   }
 }
 
@@ -215,12 +353,18 @@ function addBarrier(type, lane, z) {
   obstacles.push({ type, lane, z, len: 0.9, mesh, speed: 0, hit: false, closeCalled: false });
 }
 
+function pickPattern() {
+  let p = Math.floor(Math.random() * 7);
+  if (p === lastPat) p = (p + 1 + Math.floor(Math.random() * 6)) % 7;
+  lastPat = p;
+  return p;
+}
+
 function spawnWave(zBase) {
-  // zBase é negativo (longe em -Z)
   const lanes = [-1, 0, 1];
   const shuf = (a) => a.slice().sort(() => Math.random() - 0.5);
-  const pat = Math.floor(Math.random() * 7);
-  const diff = Math.min(1, distance / 1300);
+  const pat = pickPattern();
+  const diff = Math.min(1, distance / 1400);
   const rp = () => Math.floor(Math.random() * 3);
 
   if (pat === 0) {
@@ -230,7 +374,7 @@ function spawnWave(zBase) {
     addBarrier('barrier_low', -1, zBase - 6);
     addBarrier('barrier_high', 1, zBase - 6);
     addCoinLine(-1, zBase - 3, 4, 2.4, 0.95, 2.2);
-    return 34;
+    return 36;
   }
   if (pat === 1) {
     const safe = lanes[Math.floor(Math.random() * 3)];
@@ -239,27 +383,28 @@ function spawnWave(zBase) {
     addBarrier(bt, safe, zBase - 6);
     addCoinLine(safe, zBase - 2, 5, 2.6, 0.95, bt === 'barrier_low' ? 2.2 : 0);
     maybePowerup(safe, zBase - 16, 1.25);
-    return 30;
+    return 32;
   }
   if (pat === 2) {
+    // Expresso com corredor seguro garantido e velocidade calibrada para não invadir a onda anterior
     const [lm, lc, lb] = shuf(lanes);
-    addTrain('train_moving', lm, zBase - 24, 15, 0, 16 + diff * 15);
+    addTrain('train_moving', lm, zBase - 30, 15, 0, 12 + diff * 11);
     addCoinLine(lc, zBase, 6, 2.6, 0.95);
     addBarrier('barrier_low', lb, zBase - 4);
-    addBarrier('barrier_high', lb, zBase - 16);
+    addBarrier('barrier_high', lb, zBase - 17);
     maybePowerup(lc, zBase - 18, 1.25);
-    return 32;
+    return 36;
   }
   if (pat === 3) {
     const ord = shuf(lanes);
     addBarrier('barrier_low', ord[0], zBase);
     addBarrier('barrier_low', ord[1], zBase);
     addCoinLine(ord[2], zBase + 2, 5, 2.4, 0.95);
-    addBarrier('barrier_high', ord[2], zBase - 13);
-    addBarrier('barrier_high', ord[0], zBase - 13);
+    addBarrier('barrier_high', ord[2], zBase - 14);
+    addBarrier('barrier_high', ord[0], zBase - 14);
     addCoinLine(ord[1], zBase - 11, 4, 2.4, 0.95);
     maybePowerup(ord[1], zBase - 22, 1.25);
-    return 30;
+    return 32;
   }
   if (pat === 4) {
     const side = Math.random() > 0.5 ? 1 : -1;
@@ -269,7 +414,7 @@ function spawnWave(zBase) {
     addCoinLine(side, zBase - RAMP_LEN - 1, 5, 2.5, TRAIN_H + 1.0);
     addCoinLine(0, zBase - RAMP_LEN - 14, 5, 2.6, TRAIN_H + 1.0);
     maybePowerup(0, zBase - RAMP_LEN - 20, TRAIN_H + 1.35);
-    return 42;
+    return 44;
   }
   if (pat === 5) {
     const rl = lanes[Math.floor(Math.random() * 3)];
@@ -279,15 +424,16 @@ function spawnWave(zBase) {
       if (Math.random() < 0.55) addBarrier('barrier_low', l, zBase - 5);
       else addTrain('train', l, zBase - 4, 14, rp());
     }
-    return 33;
+    return 35;
   }
   const free = lanes[Math.floor(Math.random() * 3)];
   addCoinLine(free, zBase, 8, 2.5, 0.95);
   for (const l of lanes) if (l !== free) {
-    addTrain(diff > 0.25 && Math.random() < 0.5 ? 'train_moving' : 'train', l, zBase - (diff > 0.25 ? 18 : 4), 14, rp(), diff > 0.25 ? 14 + diff * 12 : 0);
+    const moving = diff > 0.25 && Math.random() < 0.45;
+    addTrain(moving ? 'train_moving' : 'train', l, zBase - (moving ? 24 : 4), 14, rp(), moving ? 11 + diff * 10 : 0);
   }
-  maybePowerup(free, zBase - 10, 1.25);
-  return 30;
+  maybePowerup(free, zBase - 11, 1.25);
+  return 34;
 }
 
 function spawnJetpackCoins(zStart) {
@@ -345,21 +491,26 @@ function syncMeta() {
 }
 
 function resetRun() {
+  if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
   clearEntities();
-  distance = 0; score = 0; runCoins = 0; speed = BASE_SPEED;
-  boardsLeft = 3; shake = 0; hitStop = 0; shockTimer = 0;
-  bufferedAction = null; bufferTimer = 0;
+  distance = 0; score = 0; runCoins = 0; speed = BASE_SPEED; playElapsed = 0;
+  boardsLeft = 3; trauma = 0; hitStop = 0; shockTimer = 0; vignetteTimer = 0;
+  bufferedAction = null; bufferTimer = 0; lastPat = -1;
+  wasAirborne = false; fastFalling = false;
+  if (ui.vignette) ui.vignette.style.opacity = '0';
 
   state.lane = 0; state.prevLane = 0; state.x = 0; state.laneVel = 0;
-  state.y = 0; state.vy = 0; state.groundY = 0; state.airborne = false;
+  state.y = 0; state.vy = 0; state.groundY = 0; state.airborne = false; state.coyote = 0;
   state.rolling = 0; state.rollQueued = false; state.stumble = 0; state.invuln = 0;
-  state.guardDist = 3.0; state.runPhase = 0;
+  state.guardDist = 3.5; state.runPhase = 0;
+  state.squashX = 1; state.squashY = 1;
   state.board = 0; state.magnet = 0; state.sneakers = 0; state.jetpack = 0; state.doublePts = 0;
   heroine.setSuperShoes(false);
   shockRing.visible = false;
+  sfx.setSpeedRatio(0);
 
   addCoinLine(0, -14, 5, 2.6, 0.95);
-  lastPatternZ = -34;
+  lastPatternZ = -36;
   while (lastPatternZ > -VIEW_DIST - 30) lastPatternZ -= spawnWave(lastPatternZ);
   syncMeta();
 }
@@ -389,6 +540,7 @@ function togglePause() {
 }
 
 function goMenu() {
+  if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
   mode = 'menu'; state.mode = 'menu'; sfx.stopBeat();
   ui.hud.style.opacity = '0';
   ui.pauseOverlay.classList.add('hidden'); ui.gameOverOverlay.classList.add('hidden');
@@ -399,8 +551,11 @@ function goMenu() {
 
 function gameOver(reason) {
   mode = 'gameover'; state.mode = 'gameover';
-  sfx.stopBeat(); sfx.crash(); shake = 0.72; hitStop = 0.08;
-  burst(state.x, state.y + 1.1, 0, 0xfde047, 22, 8.5);
+  sfx.stopBeat(); sfx.crash(); addTrauma(0.9); hitStop = 0.09;
+  state.guardDist = Math.min(state.guardDist, 1.35);
+  state.squashX = 1.28; state.squashY = 0.74;
+  flashVignette('rgba(239,68,68,0.5)', 0.42);
+  burst(state.x, state.y + 1.1, 0, 0xfde047, 22, 8.5, 1.0);
   ui.touchControls.classList.add('hidden');
 
   const finalScore = Math.floor(score);
@@ -417,16 +572,19 @@ function gameOver(reason) {
   ui.endBank.textContent = `Banco: ${save.coins.toLocaleString('pt-BR')}`;
   ui.crashReason.textContent = reason;
   ui.newRecordBadge.classList.toggle('hidden', !isRec);
-  setTimeout(() => { if (mode === 'gameover') ui.gameOverOverlay.classList.remove('hidden'); }, 420);
+  gameOverTimer = setTimeout(() => {
+    if (mode === 'gameover') ui.gameOverOverlay.classList.remove('hidden');
+  }, 480);
 }
 
-// ================== AÇÕES COM INPUT BUFFER ==================
+// ================== AÇÕES COM INPUT BUFFER & COYOTE TIME ==================
 function queueAction(act) {
   if (mode !== 'playing') return;
+  if (hitStop > 0) { bufferedAction = act; bufferTimer = BUFFER_DUR; return; }
   if (act === 'left') moveLane(-1);
   else if (act === 'right') moveLane(1);
   else if (act === 'jump') {
-    if (!doJump()) { bufferedAction = 'jump'; bufferTimer = 0.16; }
+    if (!doJump()) { bufferedAction = 'jump'; bufferTimer = BUFFER_DUR; }
   } else if (act === 'roll') doRoll();
   else if (act === 'board') activateBoard();
 }
@@ -436,17 +594,21 @@ function moveLane(dir) {
   if (next !== state.lane) {
     state.prevLane = state.lane;
     state.lane = next;
+    state.squashX = 0.92; state.squashY = 1.08;
     sfx.lane();
   }
 }
 
 function doJump() {
   if (state.jetpack > 0) return true;
-  if (state.y <= state.groundY + 0.18) {
-    state.rolling = 0; state.rollQueued = false;
+  if (state.y <= state.groundY + 0.2 || state.coyote > 0) {
+    state.coyote = 0;
+    state.rolling = 0; state.rollQueued = false; fastFalling = false;
     state.vy = state.sneakers > 0 ? SUPER_JUMP_VEL : JUMP_VEL;
-    if (state.sneakers > 0) sfx.superJump(); else sfx.jump();
-    burst(state.x, state.groundY + 0.12, 0.2, state.sneakers > 0 ? 0x4ade80 : 0xe2e8f0, 8, 3.8);
+    state.squashX = 0.84; state.squashY = 1.22;
+    if (state.sneakers > 0) { sfx.superJump(); addTrauma(0.16); }
+    else sfx.jump();
+    burst(state.x, state.groundY + 0.12, 0.2, state.sneakers > 0 ? 0x4ade80 : 0xe2e8f0, 7, 3.6, 0.72);
     return true;
   }
   return false;
@@ -455,10 +617,12 @@ function doJump() {
 function doRoll() {
   if (state.jetpack > 0) return;
   if (state.y > state.groundY + 0.28) {
-    state.vy = -34; state.rollQueued = true; sfx.roll();
+    state.vy = -36; state.rollQueued = true; fastFalling = true; sfx.roll();
   } else {
-    state.rolling = ROLL_DUR; sfx.roll();
-    burst(state.x, state.groundY + 0.12, 0.2, 0xcbd5e1, 6, 2.8);
+    state.rolling = ROLL_DUR;
+    state.squashX = 1.18; state.squashY = 0.78;
+    sfx.roll();
+    burst(state.x, state.groundY + 0.12, 0.2, 0xcbd5e1, 5, 2.8, 0.65);
   }
 }
 
@@ -466,25 +630,33 @@ function activateBoard() {
   if (state.board > 0) return;
   if (boardsLeft <= 0) { showToast('Sem pranchas!', '#fca5a5'); return; }
   boardsLeft--; state.board = 26; ui.boardCount.textContent = boardsLeft;
+  state.squashX = 0.9; state.squashY = 1.15;
+  addTrauma(0.18);
   sfx.board();
   const sk = BOARD_SKINS.find(s => s.id === save.activeBoard) || BOARD_SKINS[0];
-  burst(state.x, state.y + 0.4, 0, sk.glow, 18, 7);
+  burst(state.x, state.y + 0.4, 0, sk.glow, 16, 6.8, 0.9);
   showToast(`🛹 ${sk.name.toUpperCase()}!`, '#67e8f9');
 }
 
 function breakBoard() {
-  state.board = 0; state.invuln = 1.5; shake = 0.6;
+  state.board = 0; state.invuln = 1.6; addTrauma(0.72); hitStop = 0.055;
   sfx.shieldBreak();
+  flashVignette('rgba(34,211,238,0.42)', 0.3);
   shockRing.position.set(state.x, state.y + 0.9, 0);
   shockRing.scale.setScalar(1);
   shockRing.material.opacity = 1;
   shockRing.visible = true;
   shockTimer = 0.48;
-  burst(state.x, state.y + 1, 0, 0x22d3ee, 26, 9.5);
+  burst(state.x, state.y + 1, 0, 0x22d3ee, 24, 9.2, 0.95);
   showToast('SALVO PELA PRANCHA!', '#67e8f9');
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
-    if (o.z > -24 && o.z - o.len < 2) { scene.remove(o.mesh); obstacles.splice(i, 1); }
+    if (o.z > -26 && o.z - o.len < 2) {
+      scene.remove(o.mesh);
+      if (o.type.startsWith('train')) factory.releaseTrain(o.mesh);
+      else factory.releaseBarrier(o.mesh);
+      obstacles.splice(i, 1);
+    }
   }
 }
 
@@ -493,15 +665,19 @@ function stumble() {
   if (state.board > 0) { breakBoard(); return; }
   state.lane = state.prevLane;
   if (state.stumble > 0) { gameOver('O guarda te alcançou!'); return; }
-  state.stumble = 4.2; state.invuln = 0.55; state.guardDist = 1.25; shake = 0.4; hitStop = 0.04;
+  state.stumble = 4.2; state.invuln = 0.78; state.guardDist = 1.65;
+  addTrauma(0.45); hitStop = 0.045;
+  state.squashX = 1.2; state.squashY = 0.82;
+  flashVignette('rgba(249,115,22,0.42)', 0.28);
   sfx.stumble();
-  burst(state.x, state.y + 1.0, 0, 0xfb923c, 12, 5);
+  burst(state.x, state.y + 1.0, 0, 0xfb923c, 12, 5, 0.85);
   showToast('CUIDADO! GUARDA PERTO!', '#fb923c');
 }
 
 // ================== CONTROLES ==================
 window.addEventListener('keydown', (e) => {
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
   if ((mode === 'menu' || mode === 'gameover') && (e.code === 'Space' || e.code === 'Enter')) { startGame(); return; }
   if (e.code === 'KeyP' || e.code === 'Escape') { togglePause(); return; }
   if (e.code === 'KeyM') { ui.muteBtn.click(); return; }
@@ -513,22 +689,24 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') queueAction('board');
 });
 
-let tx0 = 0, ty0 = 0, swiped = false;
+let tx0 = 0, ty0 = 0, pointerActive = false;
 canvas.addEventListener('pointerdown', (e) => {
   if (mode !== 'playing') return;
-  tx0 = e.clientX; ty0 = e.clientY; swiped = false;
+  tx0 = e.clientX; ty0 = e.clientY; pointerActive = true;
   const now = performance.now();
   if (now - lastTapMs < 260) { queueAction('board'); lastTapMs = 0; } else lastTapMs = now;
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (mode !== 'playing' || swiped || !(e.buttons || e.pointerType === 'touch')) return;
+  if (mode !== 'playing' || !pointerActive || !(e.buttons || e.pointerType === 'touch')) return;
   const dx = e.clientX - tx0, dy = e.clientY - ty0;
-  if (Math.abs(dx) > 26 || Math.abs(dy) > 26) {
-    swiped = true;
+  if (Math.abs(dx) > 22 || Math.abs(dy) > 22) {
+    // Reseta âncora para permitir encadear swipes (ex.: esquerda → cima) sem soltar o dedo!
+    tx0 = e.clientX; ty0 = e.clientY;
     if (Math.abs(dx) > Math.abs(dy)) queueAction(dx > 0 ? 'right' : 'left');
     else queueAction(dy < 0 ? 'jump' : 'roll');
   }
 });
+['pointerup', 'pointercancel'].forEach(ev => canvas.addEventListener(ev, () => { pointerActive = false; }));
 
 function bindPad(el, act) {
   el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.classList.add('pressed'); queueAction(act); });
@@ -583,41 +761,65 @@ function updateAtmosphere() {
   for (const bm of env.bMats) bm.emissiveIntensity = 0.08 + dusk * 0.62;
 }
 
+function setCamFov(targetFov) {
+  if (Math.abs(targetFov - camera.fov) > 0.08) {
+    camera.fov = targetFov;
+    camera.updateProjectionMatrix();
+  }
+}
+
 // ================== UPDATE LOOP ==================
-function update(dt) {
-  time += dt;
+function update(rawDt) {
+  time += rawDt;
   if (mode === 'paused') return;
-  if (hitStop > 0) { hitStop = Math.max(0, hitStop - dt); return; }
 
-  const activeSpd = mode === 'playing' ? speed : (mode === 'menu' ? 8 : 0);
-  env.scroll(activeSpd * dt, dt);
-  updateAtmosphere();
-
-  if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) ui.toast.style.opacity = '0'; }
-  if (shake > 0) shake = Math.max(0, shake - dt * 1.9);
-
+  // Trauma, vinheta, toast e partículas decaem em TEMPO REAL (mesmo durante hit-stop!)
+  shakeT += rawDt * 34;
+  if (trauma > 0) trauma = Math.max(0, trauma - rawDt * 1.95);
+  if (toastTimer > 0) { toastTimer -= rawDt; if (toastTimer <= 0) ui.toast.style.opacity = '0'; }
+  if (vignetteTimer > 0 && ui.vignette) { vignetteTimer -= rawDt; if (vignetteTimer <= 0) ui.vignette.style.opacity = '0'; }
   if (shockTimer > 0) {
-    shockTimer -= dt;
+    shockTimer -= rawDt;
     const pr = 1 - Math.max(0, shockTimer / 0.48);
     shockRing.scale.setScalar(1 + pr * 11);
     shockRing.material.opacity = (1 - pr) * 0.9;
     if (shockTimer <= 0) shockRing.visible = false;
   }
 
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const pt = particles[i];
-    pt.life += dt;
-    if (pt.life >= pt.max) { scene.remove(pt.mesh); pt.mesh.material.dispose(); particles.splice(i, 1); continue; }
-    pt.mesh.position.x += pt.vx * dt;
-    pt.mesh.position.y += pt.vy * dt;
-    pt.mesh.position.z += (pt.vz + activeSpd * 0.25) * dt;
-    pt.mesh.rotation.x += dt * 7;
-    pt.mesh.rotation.y += dt * 5;
-    pt.vy -= 22 * dt;
-    pt.mesh.material.opacity = Math.max(0, 1 - pt.life / pt.max);
+  const shakeAmp = trauma * trauma;
+  const shakeX = shakeAmp > 0.001 ? Math.sin(shakeT * 1.7) * shakeAmp * 0.48 : 0;
+  const shakeY = shakeAmp > 0.001 ? Math.sin(shakeT * 2.3) * shakeAmp * 0.36 : 0;
+  const shakeRoll = shakeAmp > 0.001 ? Math.sin(shakeT * 1.1) * shakeAmp * 0.045 : 0;
+
+  if (hitStop > 0) {
+    hitStop = Math.max(0, hitStop - rawDt);
+    // Aplica apenas o offset de tremor sobre o rig limpo (nunca acumula deriva!)
+    camera.position.set(camRigX + shakeX, camRigY + shakeY, camRigZ);
+    return;
   }
 
-  if (mode !== 'playing') {
+  const dt = rawDt;
+  // Executa ação pendente do buffer quando sair do hit-stop
+  if (mode === 'playing' && bufferedAction && bufferedAction !== 'jump') {
+    const act = bufferedAction;
+    bufferedAction = null; bufferTimer = 0;
+    queueAction(act);
+  }
+
+  const spdRatio = (speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED);
+  const activeSpd = mode === 'playing' ? speed : (mode === 'menu' ? 8 : 0);
+  env.scroll(activeSpd * dt, dt, mode === 'playing' ? spdRatio : 0);
+  updateAtmosphere();
+  updateParticles(dt, activeSpd);
+
+  // Retorno suave do squash & stretch para (1, 1)
+  const sqEase = Math.min(1, dt * 13);
+  state.squashX += (1 - state.squashX) * sqEase;
+  state.squashY += (1 - state.squashY) * sqEase;
+
+  const portrait = H > W;
+
+  if (mode === 'menu') {
     // Turntable épico da heroína no menu!
     heroine.root.position.set(0, 0, 0);
     heroine.root.visible = true;
@@ -626,16 +828,44 @@ function update(dt) {
     dog.root.visible = false;
 
     const camAngle = Math.sin(time * 0.35) * 0.32;
-    const portrait = H > W;
-    camera.fov = portrait ? 58 : 50;
-    camera.updateProjectionMatrix();
-    camera.position.set(Math.sin(camAngle) * 2.2, 2.35, portrait ? 5.6 : 4.5);
+    camRigX = Math.sin(camAngle) * 2.2;
+    camRigY = 2.35;
+    camRigZ = portrait ? 5.6 : 4.5;
+    camFov = portrait ? 58 : 50;
+    setCamFov(camFov);
+    camera.position.set(camRigX, camRigY, camRigZ);
     camera.lookAt(0, 1.35, 0);
     return;
   }
 
-  // Aceleração e pontuação
+  if (mode === 'gameover') {
+    // Mantém heroína, guarda e cachorrinho no local exato da batida!
+    heroine.root.position.set(state.x, state.y, 0);
+    heroine.root.visible = true;
+    heroine.animate(state, dt, time);
+    guard.root.visible = true;
+    guard.root.position.set(state.x * 0.9 - 0.35, 0, state.guardDist);
+    guard.animate(time * 4.5);
+    dog.root.visible = true;
+    dog.root.position.set(state.x * 0.92 + 0.72, 0, state.guardDist - 0.45);
+    dog.animate(time * 6);
+
+    const tgtX = state.x * 0.75 + 0.4;
+    const tgtY = 3.2 + state.y * 0.5;
+    const tgtZ = portrait ? 7.8 : 6.2;
+    camRigX += (tgtX - camRigX) * Math.min(1, dt * 6);
+    camRigY += (tgtY - camRigY) * Math.min(1, dt * 6);
+    camRigZ += (tgtZ - camRigZ) * Math.min(1, dt * 6);
+    camera.position.set(camRigX + shakeX, camRigY + shakeY, camRigZ);
+    camera.lookAt(state.x * 0.6, state.y + 1.1, 0);
+    camera.rotation.z += shakeRoll;
+    return;
+  }
+
+  // ================== GAMEPLAY ATIVO ==================
+  playElapsed += dt;
   speed = Math.min(MAX_SPEED, BASE_SPEED + distance * 0.0115);
+  sfx.setSpeedRatio(spdRatio);
   distance += speed * dt;
   const distBonus = 1 + Math.floor(distance / 500);
   const mult = Math.min(6, distBonus * (state.doublePts > 0 ? 2 : 1));
@@ -654,17 +884,17 @@ function update(dt) {
   if (state.jetpack > 0) {
     state.jetpack = Math.max(0, state.jetpack - dt);
     if (state.jetpack === 0) state.invuln = 1.65;
-    if (Math.random() < 0.85) burst(state.x + (Math.random() - 0.5) * 0.35, state.y + 0.55, 0.4, Math.random() > 0.4 ? 0xfb923c : 0xfde047, 1, 2.2);
+    if (Math.random() < 0.85) burst(state.x + (Math.random() - 0.5) * 0.35, state.y + 0.55, 0.4, Math.random() > 0.4 ? 0xfb923c : 0xfde047, 1, 2.2, 0.85);
   }
 
-  // Movimento lateral suave com velocidade para inclinação/cabelo
+  // Movimento lateral responsivo com inclinação/cabelo
   const targetX = state.lane * LANE_W;
   const prevX = state.x;
-  state.x += (targetX - state.x) * Math.min(1, dt * 16.5);
+  state.x += (targetX - state.x) * Math.min(1, dt * 18.0);
   state.laneVel = (state.x - prevX) / Math.max(dt, 0.001);
   state.runPhase += dt * (speed * 0.48);
 
-  // Obstáculos + física de suporte (rampas e tetos de trem)
+  // Obstáculos + física de suporte (rampas, tetos de trem e ledge-mantle!)
   let supportY = 0;
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
@@ -674,33 +904,46 @@ function update(dt) {
 
     if (o.type === 'train_moving') {
       const pulse = 0.55 + Math.sin(time * 22) * 0.35;
-      for (const b of o.mesh.userData.beacons) if (b.material) b.material.opacity = b.isSprite ? pulse : 0.14;
-      if (!o.horned && o.z > -62 && o.z < -20) { o.horned = true; sfx.horn(); }
+      for (const b of o.mesh.userData.beacons) if (b.material) b.material.opacity = b.isSprite ? pulse : 0.16;
+      if (!o.horned && o.z > -86 && o.z < -24) { o.horned = true; sfx.horn(); }
     }
 
-    if (o.z - o.len > 18) { scene.remove(o.mesh); obstacles.splice(i, 1); continue; }
+    if (o.z - o.len > 18) {
+      scene.remove(o.mesh);
+      if (o.type.startsWith('train')) factory.releaseTrain(o.mesh);
+      else factory.releaseBarrier(o.mesh);
+      obstacles.splice(i, 1);
+      continue;
+    }
 
     const ox = o.lane * LANE_W;
     const dx = Math.abs(state.x - ox);
-    if (dx < 1.38) {
-      // Rampa: local z ∈ [0, RAMP_LEN] -> mundo z ∈ [o.z, o.z + RAMP_LEN]
+    if (dx < 1.42) {
       if (o.type === 'train_ramp' && 0 >= o.z && 0 <= o.z + RAMP_LEN) {
         const prog = 1 - (0 - o.z) / RAMP_LEN;
         const ry = Math.max(0, Math.min(TRAIN_H, prog * TRAIN_H));
         if (ry >= supportY - 0.2) supportY = ry;
       }
-      // Teto do trem: mundo z ∈ [o.z - len, o.z]
-      if (o.type.startsWith('train') && 0 <= o.z + 0.25 && 0 >= o.z - o.len - 0.1) {
-        if (state.y >= TRAIN_H - 0.72) supportY = Math.max(supportY, TRAIN_H);
+      if (o.type.startsWith('train') && 0 <= o.z + 0.3 && 0 >= o.z - o.len - 0.15) {
+        // Assistência estilo Subway Surfers para subir na borda do vagão ao pular!
+        if (state.y >= TRAIN_H - 0.96 && state.vy >= -9) {
+          supportY = Math.max(supportY, TRAIN_H);
+        } else if (state.y >= TRAIN_H - 0.72) {
+          supportY = Math.max(supportY, TRAIN_H);
+        }
       }
     }
 
-    // Bônus RASPÃO! quando desvia rente de um trem expresso
-    if (o.type === 'train_moving' && !o.closeCalled && o.z > 0.2 && o.z < 2.2 && dx > 1.25 && dx < 3.6 && state.y < 2.8) {
-      o.closeCalled = true;
-      score += 50 * mult;
-      sfx.closeCall();
-      showToast(`⚡ RASPÃO! +${50 * mult}`, '#fde047');
+    // Bônus RASPÃO! em trens e barreiras quando desvia bem perto
+    if (!o.closeCalled && o.z > 0.2 && o.z < 2.2 && dx > 1.24 && dx < 3.45 && state.y < 2.9) {
+      const worth = o.type === 'train_moving' ? 50 : 25;
+      if (o.type === 'train_moving' || (o.type.startsWith('train') && dx < 2.65) || (o.type.startsWith('barrier') && dx < 2.35 && playElapsed > 1.5)) {
+        o.closeCalled = true;
+        score += worth * mult;
+        sfx.closeCall();
+        popEl(ui.scoreVal);
+        showToast(`⚡ RASPÃO! +${worth * mult}`, '#fde047');
+      }
     }
 
     // Colisões
@@ -712,12 +955,12 @@ function update(dt) {
         }
       } else if (o.type === 'barrier_high') {
         const pTop = state.rolling > 0 ? 0.85 : 2.15;
-        if (o.z > -0.5 && o.z < 0.55 && pTop > 1.52 && state.y < 2.95) {
+        if (o.z > -0.5 && o.z < 0.55 && pTop > 1.55 && state.y < 2.95) {
           o.hit = true;
           if (state.board > 0) breakBoard(); else gameOver('Você bateu na placa suspensa!');
         }
       } else if (o.type.startsWith('train')) {
-        if (0 <= o.z + 0.4 && 0 >= o.z - o.len - 0.2 && state.y < TRAIN_H - 0.72) {
+        if (0 <= o.z + 0.4 && 0 >= o.z - o.len - 0.2 && state.y < TRAIN_H - 0.78) {
           const frontal = prevZ <= -0.15 && o.z > -0.45;
           if (frontal || dx < 0.68) {
             o.hit = true;
@@ -736,83 +979,107 @@ function update(dt) {
   }
 
   state.groundY = supportY;
+  wasAirborne = state.airborne;
   if (state.jetpack > 0) {
     state.y += (6.8 - state.y) * Math.min(1, dt * 6);
-    state.vy = 0; state.airborne = false;
+    state.vy = 0; state.airborne = false; state.coyote = COYOTE_DUR; fastFalling = false;
   } else {
     state.vy -= GRAVITY * dt;
     state.y += state.vy * dt;
     if (state.y <= state.groundY) {
-      state.y = state.groundY; state.vy = 0; state.airborne = false;
+      state.y = state.groundY;
+      if (wasAirborne && state.vy < -5) {
+        if (fastFalling) {
+          state.squashX = 1.32; state.squashY = 0.7;
+          addTrauma(0.22);
+          sfx.land(true);
+          burst(state.x, state.groundY + 0.1, 0.2, 0xe2e8f0, 10, 4.8, 0.8);
+        } else {
+          state.squashX = 1.18; state.squashY = 0.82;
+          addTrauma(0.08);
+          sfx.land(false);
+          burst(state.x, state.groundY + 0.1, 0.2, 0xdbeafe, 6, 3.2, 0.68);
+        }
+      }
+      fastFalling = false;
+      state.vy = 0; state.airborne = false; state.coyote = COYOTE_DUR;
       if (state.rollQueued) { state.rolling = ROLL_DUR; state.rollQueued = false; }
       if (bufferTimer > 0 && bufferedAction === 'jump') {
         bufferedAction = null; bufferTimer = 0; doJump();
       }
     } else {
       state.airborne = true;
+      if (state.coyote > 0) state.coyote = Math.max(0, state.coyote - dt);
     }
   }
   if (bufferTimer > 0) { bufferTimer -= dt; if (bufferTimer <= 0) bufferedAction = null; }
 
-  // Atualiza posição & animação 3D dos personagens
+  // Atualiza posição & animação 3D dos personagens (nunca some totalmente na invulnerabilidade!)
   heroine.root.position.set(state.x, state.y, 0);
-  heroine.root.visible = !(state.invuln > 0 && Math.floor(time * 18) % 2 === 0);
+  heroine.root.visible = true;
   heroine.animate(state, dt, time);
 
-  // Guarda + Cachorrinho perseguindo!
-  const gTarget = state.stumble > 0 ? 1.55 : 3.6;
-  state.guardDist += (gTarget - state.guardDist) * Math.min(1, dt * 1.8);
-  guard.root.visible = true;
-  guard.root.position.set(state.x * 0.92 - 0.3, state.jetpack > 0 ? 0 : Math.min(state.y * 0.4, 0.2), state.guardDist);
+  // Guarda + Cachorrinho: ficam mais recuados na corrida normal para liberar a visão da heroína!
+  const gTarget = state.stumble > 0 ? 1.85 : (playElapsed < 1.6 ? 3.55 : 5.15);
+  state.guardDist += (gTarget - state.guardDist) * Math.min(1, dt * 1.9);
+  guard.root.visible = state.guardDist < 7.0;
+  guard.root.position.set(state.x * 0.9 - 0.55, state.jetpack > 0 ? 0 : Math.min(state.y * 0.4, 0.2), state.guardDist);
   guard.animate(state.runPhase + 0.8);
-
-  dog.root.visible = true;
-  dog.root.position.set(state.x * 0.94 + 0.72, 0, state.guardDist - 0.45);
-  dog.animate(state.runPhase + 0.2);
-
-  // Poeira nos pés
-  if (!state.airborne && state.jetpack <= 0 && Math.random() < 0.26) {
-    const sk = BOARD_SKINS.find(s => s.id === save.activeBoard) || BOARD_SKINS[0];
-    burst(state.x + (Math.random() - 0.5) * 0.4, state.groundY + 0.08, 0.25, state.board > 0 ? sk.glow : 0xdbeafe, 1, 1.8);
+  if (guard.beam) {
+    guard.beam.visible = state.guardDist < 4.4 && state.jetpack <= 0;
+    guard.beamMat.opacity = Math.max(0, Math.min(0.11, (4.4 - state.guardDist) * 0.06));
   }
 
-  // Moedas
+  dog.root.visible = state.guardDist < 7.0;
+  dog.root.position.set(state.x * 0.94 + 0.78, 0, state.guardDist - 0.5);
+  dog.animate(state.runPhase + 0.2);
+
+  // Poeira sutil nos pés
+  if (!state.airborne && state.jetpack <= 0 && Math.random() < 0.2) {
+    const sk = BOARD_SKINS.find(s => s.id === save.activeBoard) || BOARD_SKINS[0];
+    burst(state.x + (Math.random() - 0.5) * 0.36, state.groundY + 0.08, 0.25, state.board > 0 ? sk.glow : 0xdbeafe, 1, 1.5, 0.55);
+  }
+
+  // Moedas (1 único InstancedMesh draw call!)
   const magOn = state.magnet > 0;
   for (let i = coins.length - 1; i >= 0; i--) {
     const c = coins[i];
     c.z += speed * dt;
     c.phase += dt * 4.5;
+    c.rotY += dt * 3.6;
     if (magOn && c.z > -26 && c.z < 2) c.magneted = true;
     if (c.magneted) {
-      c.x += (state.x - c.x) * Math.min(1, dt * 16);
-      c.y += (state.y + 1.0 - c.y) * Math.min(1, dt * 16);
-      c.z += (0 - c.z) * Math.min(1, dt * 16);
+      const mPull = Math.min(1, dt * 17);
+      c.x += (state.x - c.x) * mPull;
+      c.y += (state.y + 1.0 - c.y) * mPull;
+      c.z += (0 - c.z) * mPull;
     }
-    c.mesh.position.set(c.x, c.y + Math.sin(c.phase) * 0.14, c.z);
-    c.mesh.rotation.y += dt * 3.8;
-    if (c.z > 12) { scene.remove(c.mesh); coins.splice(i, 1); continue; }
+    if (c.z > 12) { coins.splice(i, 1); continue; }
     if (Math.abs(state.x - c.x) < 1.38 && Math.abs(state.y + 1.0 - c.y) < 1.85 && c.z > -1.3 && c.z < 1.2) {
       runCoins++; score += 10 * mult; sfx.coin();
-      burst(c.x, c.y, 0, 0xfde047, 5, 3.8);
-      scene.remove(c.mesh); coins.splice(i, 1);
+      popEl(ui.coinsVal);
+      burst(c.x, c.y, 0, 0xfde047, 5, 3.6, 0.72);
+      coins.splice(i, 1);
     }
   }
+  syncCoinsMesh();
 
-  // Power-ups
+  // Power-ups (com pool!)
   for (let i = powerups.length - 1; i >= 0; i--) {
     const pu = powerups[i];
     pu.z += speed * dt; pu.phase += dt * 3.8;
     pu.mesh.position.set(pu.lane * LANE_W, pu.y + Math.sin(pu.phase) * 0.28, pu.z);
     pu.mesh.rotation.y += dt * 2.4;
-    if (pu.z > 12) { scene.remove(pu.mesh); powerups.splice(i, 1); continue; }
+    if (pu.z > 12) { scene.remove(pu.mesh); factory.releasePowerup(pu.mesh); powerups.splice(i, 1); continue; }
     if (Math.abs(state.x - pu.lane * LANE_W) < 1.48 && Math.abs(state.y + 1.0 - pu.y) < 2.1 && pu.z > -1.4 && pu.z < 1.3) {
-      sfx.powerup(); burst(pu.lane * LANE_W, pu.y, 0, 0x38bdf8, 14, 6);
+      sfx.powerup(); addTrauma(0.14);
+      burst(pu.lane * LANE_W, pu.y, 0, 0x38bdf8, 14, 5.8, 0.85);
       if (pu.kind === 'magnet') { state.magnet = 11; showToast('🧲 IMÃ DE MOEDAS!', '#f87171'); }
       else if (pu.kind === 'sneakers') { state.sneakers = 11; heroine.setSuperShoes(true); showToast('👟 SUPER TÊNIS!', '#4ade80'); }
       else if (pu.kind === 'double') { state.doublePts = 13; showToast('⭐ PONTOS 2x!', '#fde047'); }
       else if (pu.kind === 'jetpack') { state.jetpack = 7.5; state.rolling = 0; spawnJetpackCoins(-18); showToast('🚀 JETPACK!', '#fb923c'); }
       else if (pu.kind === 'board') { boardsLeft++; ui.boardCount.textContent = boardsLeft; showToast('🛹 +1 PRANCHA!', '#67e8f9'); }
-      scene.remove(pu.mesh); powerups.splice(i, 1);
+      scene.remove(pu.mesh); factory.releasePowerup(pu.mesh); powerups.splice(i, 1);
     }
   }
 
@@ -823,26 +1090,24 @@ function update(dt) {
     else lastPatternZ -= spawnWave(lastPatternZ);
   }
 
-  // Câmera dinâmica com FOV Warp + Banking + Shake!
-  const portrait = H > W;
-  const spdRatio = (speed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED);
+  // Câmera limpa (rig separado do offset de tremor!) com swoop suave + FOV Warp + Banking
   const desiredFov = (portrait ? 70 : 60) + spdRatio * 12 + (state.jetpack > 0 ? 7 : 0);
   camFov += (desiredFov - camFov) * Math.min(1, dt * 6);
-  camera.fov = camFov;
-  camera.updateProjectionMatrix();
+  setCamFov(camFov);
 
-  const targetBank = -state.laneVel * 0.008;
-  camBank += (targetBank - camBank) * Math.min(1, dt * 8);
+  const targetBank = -Math.max(-0.08, Math.min(0.08, state.laneVel * 0.007));
+  camBank += (targetBank - camBank) * Math.min(1, dt * 9);
 
-  const sx = shake > 0 ? (Math.random() - 0.5) * shake * 0.9 : 0;
-  const sy = shake > 0 ? (Math.random() - 0.5) * shake * 0.75 : 0;
   const targetCamX = state.x * 0.68;
-  const targetCamY = 4.95 + state.y * 0.62 + (state.jetpack > 0 ? 1.4 : 0);
-  camera.position.x += (targetCamX - camera.position.x) * Math.min(1, dt * 9) + sx;
-  camera.position.y += (targetCamY - camera.position.y) * Math.min(1, dt * 8) + sy;
-  camera.position.z = portrait ? 8.6 : 7.4;
-  camera.lookAt(state.x * 0.42, 1.9 + state.y * 0.55, -14);
-  camera.rotation.z += camBank;
+  const targetCamY = (portrait ? 5.25 : 4.9) + state.y * 0.62 + (state.jetpack > 0 ? 1.4 : 0);
+  const targetCamZ = portrait ? 9.1 : 7.5;
+  camRigX += (targetCamX - camRigX) * Math.min(1, dt * 10);
+  camRigY += (targetCamY - camRigY) * Math.min(1, dt * 9);
+  camRigZ += (targetCamZ - camRigZ) * Math.min(1, dt * 6);
+
+  camera.position.set(camRigX + shakeX, camRigY + shakeY, camRigZ);
+  camera.lookAt(state.x * 0.44, 1.9 + state.y * 0.55, -14);
+  camera.rotation.z += camBank + shakeRoll;
 
   // HUD
   ui.scoreVal.textContent = Math.floor(score).toLocaleString('pt-BR');
@@ -878,16 +1143,16 @@ function renderPowHud() {
     </div>`).join('');
 }
 
-// Loop principal
-let lastTs = 0;
-function animate(ts) {
-  if (!lastTs) lastTs = ts;
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-  lastTs = ts;
+// Loop principal com THREE.Timer (r183+) e fallback seguro
+const timer = new THREE.Timer();
+timer.connect(document);
+
+renderer.setAnimationLoop(() => {
+  if (contextLost) return;
+  timer.update();
+  const dt = Math.min(0.05, Math.max(0.001, timer.getDelta()));
   update(dt);
   renderer.render(scene, camera);
-  requestAnimationFrame(animate);
-}
+});
 
 resetRun();
-requestAnimationFrame(animate);
