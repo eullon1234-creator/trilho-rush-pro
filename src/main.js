@@ -11,8 +11,7 @@ const ui = {
   hud: $('hud'), scoreVal: $('scoreVal'), coinsVal: $('coinsVal'), bestHud: $('bestHud'), multBadge: $('multBadge'),
   boardBtn: $('boardBtn'), boardCount: $('boardCount'),
   musicBtn: $('musicBtn'), muteBtn: $('muteBtn'), pauseBtn: $('pauseBtn'),
-  powerupBar: $('powerupBar'), touchControls: $('touchControls'),
-  btnLeft: $('btnLeft'), btnRight: $('btnRight'), btnRoll: $('btnRoll'), btnJump: $('btnJump'),
+  powerupBar: $('powerupBar'),
   toast: $('toast'), toastText: $('toastText'),
   startOverlay: $('startOverlay'), pauseOverlay: $('pauseOverlay'), gameOverOverlay: $('gameOverOverlay'),
   shopOverlay: $('shopOverlay'), shopGrid: $('shopGrid'), shopCoins: $('shopCoins'),
@@ -524,7 +523,6 @@ function startGame() {
   ui.pauseOverlay.classList.add('hidden');
   ui.gameOverOverlay.classList.add('hidden');
   ui.shopOverlay.classList.add('hidden');
-  ui.touchControls.classList.remove('hidden');
   ui.hud.style.opacity = '1';
   showToast('VAI!', '#4ade80');
 }
@@ -532,10 +530,10 @@ function startGame() {
 function togglePause() {
   if (mode === 'playing') {
     mode = 'paused'; state.mode = 'paused'; sfx.stopBeat();
-    ui.pauseOverlay.classList.remove('hidden'); ui.touchControls.classList.add('hidden');
+    ui.pauseOverlay.classList.remove('hidden');
   } else if (mode === 'paused') {
     mode = 'playing'; state.mode = 'playing'; sfx.startBeat();
-    ui.pauseOverlay.classList.add('hidden'); ui.touchControls.classList.remove('hidden');
+    ui.pauseOverlay.classList.add('hidden');
   }
 }
 
@@ -544,7 +542,7 @@ function goMenu() {
   mode = 'menu'; state.mode = 'menu'; sfx.stopBeat();
   ui.hud.style.opacity = '0';
   ui.pauseOverlay.classList.add('hidden'); ui.gameOverOverlay.classList.add('hidden');
-  ui.shopOverlay.classList.add('hidden'); ui.touchControls.classList.add('hidden');
+  ui.shopOverlay.classList.add('hidden');
   ui.startOverlay.classList.remove('hidden');
   resetRun();
 }
@@ -556,7 +554,6 @@ function gameOver(reason) {
   state.squashX = 1.28; state.squashY = 0.74;
   flashVignette('rgba(239,68,68,0.5)', 0.42);
   burst(state.x, state.y + 1.1, 0, 0xfde047, 22, 8.5, 1.0);
-  ui.touchControls.classList.add('hidden');
 
   const finalScore = Math.floor(score);
   const isRec = finalScore > save.best;
@@ -689,33 +686,32 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') queueAction('board');
 });
 
-let tx0 = 0, ty0 = 0, pointerActive = false;
-canvas.addEventListener('pointerdown', (e) => {
+let tx0 = 0, ty0 = 0, activePointerId = null, didSwipeInGesture = false;
+window.addEventListener('pointerdown', (e) => {
   if (mode !== 'playing') return;
-  tx0 = e.clientX; ty0 = e.clientY; pointerActive = true;
-  const now = performance.now();
-  if (now - lastTapMs < 260) { queueAction('board'); lastTapMs = 0; } else lastTapMs = now;
+  if (e.target && e.target.closest && e.target.closest('button')) return;
+  tx0 = e.clientX; ty0 = e.clientY; activePointerId = e.pointerId; didSwipeInGesture = false;
 });
-canvas.addEventListener('pointermove', (e) => {
-  if (mode !== 'playing' || !pointerActive || !(e.buttons || e.pointerType === 'touch')) return;
+window.addEventListener('pointermove', (e) => {
+  if (mode !== 'playing' || activePointerId === null || e.pointerId !== activePointerId) return;
   const dx = e.clientX - tx0, dy = e.clientY - ty0;
   if (Math.abs(dx) > 22 || Math.abs(dy) > 22) {
     // Reseta âncora para permitir encadear swipes (ex.: esquerda → cima) sem soltar o dedo!
-    tx0 = e.clientX; ty0 = e.clientY;
+    tx0 = e.clientX; ty0 = e.clientY; didSwipeInGesture = true;
     if (Math.abs(dx) > Math.abs(dy)) queueAction(dx > 0 ? 'right' : 'left');
     else queueAction(dy < 0 ? 'jump' : 'roll');
   }
-});
-['pointerup', 'pointercancel'].forEach(ev => canvas.addEventListener(ev, () => { pointerActive = false; }));
-
-function bindPad(el, act) {
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.classList.add('pressed'); queueAction(act); });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => el.addEventListener(ev, () => el.classList.remove('pressed')));
+}, { passive: true });
+function endGesture(e) {
+  if (activePointerId === null || e.pointerId !== activePointerId) return;
+  activePointerId = null;
+  if (!didSwipeInGesture && mode === 'playing' && !(e.target && e.target.closest && e.target.closest('button'))) {
+    const now = performance.now();
+    if (now - lastTapMs < 280) { queueAction('board'); lastTapMs = 0; } else lastTapMs = now;
+  }
 }
-bindPad(ui.btnLeft, 'left');
-bindPad(ui.btnRight, 'right');
-bindPad(ui.btnRoll, 'roll');
-bindPad(ui.btnJump, 'jump');
+window.addEventListener('pointerup', endGesture);
+window.addEventListener('pointercancel', endGesture);
 
 ui.playBtn.addEventListener('click', startGame);
 ui.retryBtn.addEventListener('click', startGame);
