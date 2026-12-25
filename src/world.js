@@ -152,12 +152,12 @@ export function createEnvironment(scene, tex) {
   group.add(wallPanelInst);
   group.add(wallCapInst);
 
-  // Pórticos aéreos metálicos + lâmpadas em 3 InstancedMeshes (42 draw calls → 3!)
+  // Pórticos aéreos metálicos + lâmpadas em 3 InstancedMeshes (elevados acima da câmera em pulo duplo!)
   const archZ = [];
   const archCount = 7;
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x26323f, roughness: 0.45, metalness: 0.65 });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-  const archPostInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 8.8, 0.42), steelMat, archCount * 2);
+  const archPostInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 11.4, 0.42), steelMat, archCount * 2);
   const archCrossInst = new THREE.InstancedMesh(new THREE.BoxGeometry(WALL_X * 2 + 0.9, 0.36, 0.36), steelMat, archCount);
   const archBulbInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.75, 0.14, 0.24), lampMat, archCount * 3);
   archPostInst.frustumCulled = false;
@@ -167,6 +167,34 @@ export function createEnvironment(scene, tex) {
   group.add(archPostInst);
   group.add(archCrossInst);
   group.add(archBulbInst);
+
+  // Fios catenários aéreos sobre os 3 trilhos (1 InstancedMesh → visual autêntico de pátio ferroviário!)
+  const wireInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.045, 240), steelMat, 3);
+  [-LANE_W, 0, LANE_W].forEach((wx, idx) => {
+    dummy.position.set(wx, 10.82, -95);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    wireInst.setMatrixAt(idx, dummy.matrix);
+  });
+  wireInst.instanceMatrix.needsUpdate = true;
+  group.add(wireInst);
+
+  // Indicadores aéreos de alerta de trem expresso por faixa (3 chevrons discretos!)
+  const warnChevronGeo = new THREE.ConeGeometry(0.45, 0.72, 3);
+  warnChevronGeo.rotateX(Math.PI);
+  const laneWarnMats = [
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0, depthWrite: false }),
+  ];
+  const laneWarns = [-1, 0, 1].map((l, idx) => {
+    const cm = new THREE.Mesh(warnChevronGeo, laneWarnMats[idx]);
+    cm.position.set(l * LANE_W, 4.95, -24);
+    cm.visible = false;
+    group.add(cm);
+    return cm;
+  });
 
   // Speed streaks nas laterais em 1 InstancedMesh (16 draw calls → 1!)
   const streakMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, depthWrite: false });
@@ -262,18 +290,18 @@ export function createEnvironment(scene, tex) {
       const az = archZ[i];
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
-      dummy.position.set(-(WALL_X + 0.22), 4.4, az);
+      dummy.position.set(-(WALL_X + 0.22), 5.7, az);
       dummy.updateMatrix();
       archPostInst.setMatrixAt(i * 2, dummy.matrix);
-      dummy.position.set(WALL_X + 0.22, 4.4, az);
+      dummy.position.set(WALL_X + 0.22, 5.7, az);
       dummy.updateMatrix();
       archPostInst.setMatrixAt(i * 2 + 1, dummy.matrix);
-      dummy.position.set(0, 8.6, az);
+      dummy.position.set(0, 11.2, az);
       dummy.updateMatrix();
       archCrossInst.setMatrixAt(i, dummy.matrix);
       const lxs = [-LANE_W, 0, LANE_W];
       for (let k = 0; k < 3; k++) {
-        dummy.position.set(lxs[k], 8.38, az);
+        dummy.position.set(lxs[k], 10.98, az);
         dummy.updateMatrix();
         archBulbInst.setMatrixAt(i * 3 + k, dummy.matrix);
       }
@@ -359,7 +387,7 @@ export function createEnvironment(scene, tex) {
   syncMatrices(0);
 
   return {
-    sun, sunHalo, mtnMat, bMats, trackMat, streakMat,
+    sun, sunHalo, mtnMat, bMats, trackMat, streakMat, lampMat, laneWarns, laneWarnMats,
     scroll(dz, dt, speedRatio = 0) {
       tex.track.offset.y -= dz * 0.066;
 
@@ -507,7 +535,7 @@ export function createAssetFactories(tex) {
     return merged;
   }
 
-  // Geometrias mescladas cacheadas por comprimento de vagão (reduz ~11 → 3 draw calls por trem!)
+  // Geometrias mescladas cacheadas por comprimento de vagão (corta 6+ draw calls do multi-material!)
   const trainMergedCache = new Map();
   function getTrainMerged(len) {
     if (trainMergedCache.has(len)) return trainMergedCache.get(len);
@@ -522,13 +550,28 @@ export function createAssetFactories(tex) {
         dmParts.push(w);
       }
     }
-    const acParts = [];
+    // Teto + unidades de AC mesclados em 1 único draw call!
+    const roofParts = [];
+    const roofTop = new THREE.PlaneGeometry(TRAIN_W, len);
+    roofTop.rotateX(-Math.PI * 0.5);
+    roofTop.translate(0, TRAIN_H + 0.006, -len * 0.5);
+    roofParts.push(roofTop);
     const acCount = Math.max(2, Math.floor(len / 5));
     for (let i = 0; i < acCount; i++) {
       const ac = new THREE.BoxGeometry(1.5, 0.24, 2.2);
       ac.translate(0, TRAIN_H + 0.08, -2.5 - i * (len - 4.5) / acCount);
-      acParts.push(ac);
+      roofParts.push(ac);
     }
+    // Laterais ±X mescladas em 1 único draw call!
+    const sideParts = [];
+    const sideL = new THREE.PlaneGeometry(len, TRAIN_H - 0.32);
+    sideL.rotateY(-Math.PI * 0.5);
+    sideL.translate(-TRAIN_W * 0.5 - 0.006, 0.32 + (TRAIN_H - 0.32) * 0.5, -len * 0.5);
+    const sideR = new THREE.PlaneGeometry(len, TRAIN_H - 0.32);
+    sideR.rotateY(Math.PI * 0.5);
+    sideR.translate(TRAIN_W * 0.5 + 0.006, 0.32 + (TRAIN_H - 0.32) * 0.5, -len * 0.5);
+    sideParts.push(sideL, sideR);
+
     const hlParts = [];
     for (const lx of [-0.88, 0.88]) {
       const h = hlGeo.clone();
@@ -537,35 +580,63 @@ export function createAssetFactories(tex) {
     }
     const pack = {
       darkMetalGeo: mergeGeos(dmParts),
-      acGeo: mergeGeos(acParts),
+      roofGeo: mergeGeos(roofParts),
+      sidesGeo: mergeGeos(sideParts),
       hlGeoMerged: mergeGeos(hlParts),
       carGeo: new THREE.BoxGeometry(TRAIN_W, TRAIN_H - 0.32, len),
     };
     dmParts.forEach(g => g.dispose());
-    acParts.forEach(g => g.dispose());
+    roofParts.forEach(g => g.dispose());
+    sideParts.forEach(g => g.dispose());
     hlParts.forEach(g => g.dispose());
     trainMergedCache.set(len, pack);
     return pack;
   }
+
+  // Geometrias mescladas cacheadas para barreiras (pernas, postes e lâmpadas)
+  const lowLegsGeo = (() => {
+    const a = lowLegGeo.clone(); a.translate(-1.05, 0.66, 0);
+    const b = lowLegGeo.clone(); b.translate(1.05, 0.66, 0);
+    const m = mergeGeos([a, b]); a.dispose(); b.dispose(); return m;
+  })();
+  const lowBulbsGeo = (() => {
+    const a = lowBulbGeo.clone(); a.translate(-0.95, 1.4, 0);
+    const b = lowBulbGeo.clone(); b.translate(0.95, 1.4, 0);
+    const m = mergeGeos([a, b]); a.dispose(); b.dispose(); return m;
+  })();
+  const highPostsGeo = (() => {
+    const a = highPostGeo.clone(); a.translate(-1.24, 1.6, 0);
+    const b = highPostGeo.clone(); b.translate(1.24, 1.6, 0);
+    const m = mergeGeos([a, b]); a.dispose(); b.dispose(); return m;
+  })();
+  const railWarnGeo = new THREE.PlaneGeometry(TRAIN_W * 0.92, 10);
+  railWarnGeo.rotateX(-Math.PI * 0.5);
 
   function buildTrainMesh(type, len, palIdx) {
     const pIdx = palIdx % TRAIN_META.length;
     const pm = trainPalMats[pIdx];
     const mg = getTrainMerged(len);
     const g = new THREE.Group();
-    const mats = [pm.side, pm.side, pm.roof, darkMetal, pm.body, pm.body];
+    const casters = [];
 
-    const car = new THREE.Mesh(mg.carGeo, mats);
+    // Corpo principal 1 único material (1 shadow call em vez de 6!)
+    const car = new THREE.Mesh(mg.carGeo, pm.body);
     car.position.set(0, 0.32 + (TRAIN_H - 0.32) * 0.5, -len * 0.5);
     car.castShadow = true;
     car.receiveShadow = true;
     g.add(car);
+    casters.push(car);
+
+    const sidesMesh = new THREE.Mesh(mg.sidesGeo, pm.side);
+    sidesMesh.receiveShadow = true;
+    g.add(sidesMesh);
+
+    const roofAndAc = new THREE.Mesh(mg.roofGeo, pm.roof);
+    roofAndAc.receiveShadow = true;
+    g.add(roofAndAc);
 
     const chassisAndWheels = new THREE.Mesh(mg.darkMetalGeo, darkMetal);
     g.add(chassisAndWheels);
-
-    const acMesh = new THREE.Mesh(mg.acGeo, pm.roof);
-    g.add(acMesh);
 
     const stripe = new THREE.Mesh(unitBoxGeo, pm.stripe);
     stripe.scale.set(TRAIN_W + 0.04, 0.4, 0.08);
@@ -606,12 +677,10 @@ export function createAssetFactories(tex) {
       cone.position.set(0, 0.75, 5.1);
       g.add(cone);
       beacons.push(cone);
-      // Faixa de alerta no trilho à frente do trem expresso
       const railWarn = new THREE.Mesh(
-        new THREE.PlaneGeometry(TRAIN_W * 0.92, 10),
+        railWarnGeo,
         new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, depthWrite: false })
       );
-      railWarn.rotation.x = -Math.PI * 0.5;
       railWarn.position.set(0, 0.04, 5.2);
       g.add(railWarn);
       beacons.push(railWarn);
@@ -624,52 +693,49 @@ export function createAssetFactories(tex) {
       ramp.receiveShadow = true;
       ramp.castShadow = true;
       g.add(ramp);
+      casters.push(ramp);
     }
 
     g.userData.beacons = beacons;
+    g.userData.casters = casters;
     g.userData.poolKey = `${type}:${len}:${pIdx}`;
     return g;
   }
 
   function buildBarrierMesh(type) {
     const g = new THREE.Group();
+    const casters = [];
     if (type === 'barrier_low') {
       const warn = new THREE.Mesh(warnPadGeo, warnGroundMat);
       warn.position.set(0, 0.03, 0.2);
       g.add(warn);
-      for (const lx of [-1.05, 1.05]) {
-        const leg = new THREE.Mesh(lowLegGeo, darkMetal);
-        leg.position.set(lx, 0.66, 0);
-        leg.castShadow = true;
-        g.add(leg);
-      }
+      const legs = new THREE.Mesh(lowLegsGeo, darkMetal);
+      legs.castShadow = false;
+      g.add(legs);
       const board = new THREE.Mesh(lowBoardGeo, lowBarMat);
       board.position.set(0, 0.98, 0);
       board.castShadow = true;
       g.add(board);
-      for (const bx of [-0.95, 0.95]) {
-        const bulb = new THREE.Mesh(lowBulbGeo, bulbYellowMat);
-        bulb.position.set(bx, 1.4, 0);
-        g.add(bulb);
-      }
+      casters.push(board);
+      const bulbs = new THREE.Mesh(lowBulbsGeo, bulbYellowMat);
+      g.add(bulbs);
     } else {
       const warn = new THREE.Mesh(warnPadGeo, warnHighGroundMat);
       warn.position.set(0, 0.03, 0.2);
       g.add(warn);
-      for (const lx of [-1.24, 1.24]) {
-        const post = new THREE.Mesh(highPostGeo, darkMetal);
-        post.position.set(lx, 1.6, 0);
-        post.castShadow = true;
-        g.add(post);
-      }
+      const posts = new THREE.Mesh(highPostsGeo, darkMetal);
+      posts.castShadow = false;
+      g.add(posts);
       const sign = new THREE.Mesh(highSignGeo, highBarMat);
       sign.position.set(0, 2.32, 0);
       sign.castShadow = true;
       g.add(sign);
+      casters.push(sign);
       const bottomEdge = new THREE.Mesh(highStripeGeo, bulbYellowMat);
       bottomEdge.position.set(0, 1.65, 0);
       g.add(bottomEdge);
     }
+    g.userData.casters = casters;
     g.userData.poolKey = type;
     return g;
   }

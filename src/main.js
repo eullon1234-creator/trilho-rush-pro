@@ -9,16 +9,19 @@ import { createSkyDome, createEnvironment, createAssetFactories, LANE_W, TRAIN_W
 const $ = (id) => document.getElementById(id);
 const ui = {
   hud: $('hud'), scoreVal: $('scoreVal'), coinsVal: $('coinsVal'), bestHud: $('bestHud'), multBadge: $('multBadge'),
+  distHud: $('distHud'), comboBadge: $('comboBadge'),
   boardBtn: $('boardBtn'), boardCount: $('boardCount'),
   musicBtn: $('musicBtn'), muteBtn: $('muteBtn'), pauseBtn: $('pauseBtn'),
   powerupBar: $('powerupBar'),
   toast: $('toast'), toastText: $('toastText'),
   startOverlay: $('startOverlay'), pauseOverlay: $('pauseOverlay'), gameOverOverlay: $('gameOverOverlay'),
   shopOverlay: $('shopOverlay'), shopGrid: $('shopGrid'), shopCoins: $('shopCoins'),
+  missionsPanel: $('missionsPanel'), endMissions: $('endMissions'),
   bankCoins: $('bankCoins'), bestStart: $('bestStart'), portraitChip: $('portraitChip'),
   playBtn: $('playBtn'), openShopBtn: $('openShopBtn'), closeShopBtn: $('closeShopBtn'),
   resumeBtn: $('resumeBtn'), restartPauseBtn: $('restartPauseBtn'), menuBtn: $('menuBtn'),
-  retryBtn: $('retryBtn'), endShopBtn: $('endShopBtn'),
+  shakeToggleBtn: $('shakeToggleBtn'), gfxToggleBtn: $('gfxToggleBtn'),
+  reviveBtn: $('reviveBtn'), retryBtn: $('retryBtn'), endShopBtn: $('endShopBtn'),
   newRecordBadge: $('newRecordBadge'), crashReason: $('crashReason'),
   endScore: $('endScore'), endCoins: $('endCoins'), endBest: $('endBest'),
   endDist: $('endDist'), endSpeed: $('endSpeed'), endBank: $('endBank'),
@@ -29,11 +32,42 @@ const ui = {
 ui.portraitChip.innerHTML = `<img src="${ASSETS.portrait}" alt="Retrato cartoon" style="width:100%;height:100%;object-fit:cover;object-position:50% 18%;display:block;" />`;
 
 const STORE_KEY = 'trilho_rush_pro_v1';
-let save = { best: 0, coins: 0, ownedBoards: ['neon'], activeBoard: 'neon' };
+const MISSION_POOL = [
+  { type: 'coin', target: 25, reward: 50, label: 'Pegue 25 moedas' },
+  { type: 'dist', target: 250, reward: 60, label: 'Corra 250 m' },
+  { type: 'raspao', target: 2, reward: 70, label: 'Faça 2 RASPÕES!' },
+  { type: 'powerup', target: 2, reward: 65, label: 'Pegue 2 power-ups' },
+  { type: 'board', target: 1, reward: 40, label: 'Use 1 prancha' },
+  { type: 'coin', target: 60, reward: 100, label: 'Pegue 60 moedas' },
+  { type: 'dist', target: 600, reward: 120, label: 'Corra 600 m' },
+  { type: 'raspao', target: 5, reward: 120, label: 'Faça 5 RASPÕES!' },
+  { type: 'powerup', target: 4, reward: 110, label: 'Pegue 4 power-ups' },
+];
+let save = {
+  best: 0, coins: 0, ownedBoards: ['neon'], activeBoard: 'neon',
+  reduceShake: false, graphics: 'auto', missions: null, totalRuns: 0, missionSeq: 0,
+};
 try {
   const raw = localStorage.getItem(STORE_KEY);
   if (raw) save = { ...save, ...JSON.parse(raw) };
 } catch (_) {}
+function pickMission(avoidTypes) {
+  const candidates = MISSION_POOL.filter(m => !avoidTypes.includes(m.type));
+  const src = candidates.length ? candidates : MISSION_POOL;
+  const tpl = src[Math.floor(Math.random() * src.length)];
+  save.missionSeq = (save.missionSeq || 0) + 1;
+  return { id: `m_${save.missionSeq}`, ...tpl, progress: 0 };
+}
+function ensureMissions() {
+  if (!Array.isArray(save.missions) || save.missions.length !== 3) {
+    save.missions = [
+      { id: 'm_1', ...MISSION_POOL[0], progress: 0 },
+      { id: 'm_2', ...MISSION_POOL[1], progress: 0 },
+      { id: 'm_3', ...MISSION_POOL[2], progress: 0 },
+    ];
+  }
+}
+ensureMissions();
 function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(save)); } catch (_) {} }
 
 const sfx = new SoundEngine();
@@ -42,11 +76,34 @@ const sfx = new SoundEngine();
 const canvas = $('gameCanvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || '') || Math.min(window.innerWidth, window.innerHeight) < 600;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
+
+function applyGraphics() {
+  const modeGfx = save.graphics || 'auto';
+  const dpr = window.devicePixelRatio || 1;
+  if (modeGfx === 'low') {
+    renderer.setPixelRatio(1);
+    renderer.shadowMap.enabled = false;
+  } else if (modeGfx === 'high') {
+    renderer.setPixelRatio(Math.min(dpr, 2));
+    renderer.shadowMap.enabled = true;
+  } else {
+    renderer.setPixelRatio(Math.min(dpr, isMobile ? 1.5 : 2));
+    renderer.shadowMap.enabled = true;
+  }
+  renderer.shadowMap.needsUpdate = true;
+  if (ui.gfxToggleBtn) {
+    const lbl = modeGfx === 'low' ? 'Gráficos: Leve' : modeGfx === 'high' ? 'Gráficos: Alto' : 'Gráficos: Auto';
+    ui.gfxToggleBtn.textContent = lbl;
+  }
+  if (ui.shakeToggleBtn) {
+    ui.shakeToggleBtn.textContent = save.reduceShake ? 'Tremor: Reduzido' : 'Tremor: Normal';
+  }
+}
+applyGraphics();
 
 const scene = new THREE.Scene();
 const fog = new THREE.FogExp2(0x8fd8ff, 0.0066);
@@ -224,16 +281,59 @@ let camRigX = 0, camRigY = 2.35, camRigZ = 5.6;
 let bufferedAction = null, bufferTimer = 0;
 let wasAirborne = false, fastFalling = false;
 let gameOverTimer = null;
+let revivedThisRun = false, coinsBankedForRun = 0, lastDistMission = 0;
+let lastStrideSign = 1, lastWarnSec = -1;
+
+function recordMission(type, delta) {
+  if (!save.missions || delta <= 0) return;
+  let changed = false;
+  for (let i = 0; i < save.missions.length; i++) {
+    const m = save.missions[i];
+    if (m.type !== type) continue;
+    m.progress += delta;
+    changed = true;
+    if (m.progress >= m.target) {
+      save.coins += m.reward;
+      sfx.mission();
+      burst(state.x, state.y + 1.35, -0.4, 0x4ade80, 18, 7.2, 0.9);
+      showToast(`🎯 +${m.reward} MOEDAS!`, '#4ade80');
+      const otherTypes = save.missions.filter((_, idx) => idx !== i).map(x => x.type);
+      save.missions[i] = pickMission(otherTypes);
+    }
+  }
+  if (changed && mode !== 'playing') persist();
+}
+
+function renderMissions(targetEl) {
+  if (!targetEl || !save.missions) return;
+  targetEl.innerHTML = save.missions.map(m => {
+    const cur = Math.min(m.target, Math.floor(m.progress));
+    const pct = Math.max(0, Math.min(100, (cur / m.target) * 100));
+    return `
+      <div class="mission-row">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;font-weight:800;">
+          <span style="color:#f8fafc;">${m.label}</span>
+          <span class="mono" style="color:#fcd34d;white-space:nowrap;">${cur}/${m.target} · +${m.reward}</span>
+        </div>
+        <div class="pow-track"><div class="pow-fill bg-emerald-400" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join('');
+}
 
 // Expose minimal read-only state for automated playtests
 window.__TRILHO__ = {
   get mode() { return mode; },
   get score() { return Math.floor(score); },
   get coins() { return runCoins; },
+  get bankCoins() { return save.coins; },
   get dist() { return Math.floor(distance); },
   get lane() { return state.lane; },
   get y() { return Number(state.y.toFixed(2)); },
   get speed() { return Number(speed.toFixed(1)); },
+  get revived() { return revivedThisRun; },
+  get reduceShake() { return !!save.reduceShake; },
+  get graphics() { return save.graphics || 'auto'; },
+  get missions() { return (save.missions || []).map(m => ({ label: m.label, progress: m.progress, target: m.target })); },
   get rendererInfo() {
     return {
       calls: renderer.info.render.calls,
@@ -500,17 +600,23 @@ function syncMeta() {
   ui.bestStart.textContent = save.best.toLocaleString('pt-BR');
   ui.bestHud.textContent = save.best.toLocaleString('pt-BR');
   ui.boardCount.textContent = boardsLeft;
+  renderMissions(ui.missionsPanel);
 }
 
 function resetRun() {
   if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
   clearEntities();
   distance = 0; score = 0; runCoins = 0; speed = BASE_SPEED; playElapsed = 0;
+  revivedThisRun = false; coinsBankedForRun = 0; lastDistMission = 0;
+  lastStrideSign = 1; lastWarnSec = -1;
   boardsLeft = 3; trauma = 0; hitStop = 0; shockTimer = 0; vignetteTimer = 0;
   camBank = 0; recordCelebrated = false; startBest = save.best;
   bufferedAction = null; bufferTimer = 0; lastPat = -1;
   wasAirborne = false; fastFalling = false;
   if (ui.vignette) ui.vignette.style.opacity = '0';
+  if (ui.comboBadge) ui.comboBadge.classList.add('hidden');
+  if (ui.distHud) ui.distHud.textContent = '0 m';
+  for (let i = 0; i < 3; i++) env.laneWarns[i].visible = false;
 
   state.lane = 0; state.prevLane = 0; state.x = 0; state.laneVel = 0;
   state.y = 0; state.vy = 0; state.groundY = 0; state.airborne = false; state.coyote = 0;
@@ -533,6 +639,7 @@ function resetRun() {
 function startGame() {
   sfx.ensure();
   resetRun();
+  save.totalRuns = (save.totalRuns || 0) + 1;
   mode = 'playing'; state.mode = 'playing';
   sfx.startBeat();
   ui.startOverlay.classList.add('hidden');
@@ -563,6 +670,37 @@ function goMenu() {
   resetRun();
 }
 
+function reviveRun() {
+  if (mode !== 'gameover' || revivedThisRun || save.coins < 50) return;
+  save.coins -= 50;
+  revivedThisRun = true;
+  persist();
+  if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
+  ui.gameOverOverlay.classList.add('hidden');
+  mode = 'playing'; state.mode = 'playing';
+  state.invuln = 2.4; state.stumble = 0; state.guardDist = 4.5;
+  state.rolling = 0; state.rollQueued = false; state.vy = 0;
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    if (o.z > -32 && o.z - o.len < 6) {
+      scene.remove(o.mesh);
+      if (o.type.startsWith('train')) factory.releaseTrain(o.mesh);
+      else factory.releaseBarrier(o.mesh);
+      obstacles.splice(i, 1);
+    }
+  }
+  shockRing.position.set(state.x, state.y + 0.9, 0);
+  shockRing.scale.setScalar(1);
+  shockRing.material.opacity = 1;
+  shockRing.visible = true;
+  shockTimer = 0.52;
+  sfx.revive();
+  sfx.startBeat();
+  burst(state.x, state.y + 1.0, 0, 0x38bdf8, 22, 8.5, 0.95);
+  showToast('🛟 SALVO!', '#67e8f9');
+  syncMeta();
+}
+
 function gameOver(reason) {
   mode = 'gameover'; state.mode = 'gameover';
   sfx.stopBeat(); sfx.crash(); addTrauma(0.9); hitStop = 0.09;
@@ -574,7 +712,9 @@ function gameOver(reason) {
   const finalScore = Math.floor(score);
   const isRec = finalScore > save.best;
   if (isRec) save.best = finalScore;
-  save.coins += runCoins;
+  const deltaCoins = Math.max(0, runCoins - coinsBankedForRun);
+  save.coins += deltaCoins;
+  coinsBankedForRun = runCoins;
   persist();
 
   ui.endScore.textContent = finalScore.toLocaleString('pt-BR');
@@ -585,6 +725,11 @@ function gameOver(reason) {
   ui.endBank.textContent = `Banco: ${save.coins.toLocaleString('pt-BR')}`;
   ui.crashReason.textContent = reason;
   ui.newRecordBadge.classList.toggle('hidden', !isRec);
+  if (ui.reviveBtn) {
+    const canRevive = !revivedThisRun && save.coins >= 50;
+    ui.reviveBtn.classList.toggle('hidden', !canRevive);
+  }
+  renderMissions(ui.endMissions);
   gameOverTimer = setTimeout(() => {
     if (mode === 'gameover') ui.gameOverOverlay.classList.remove('hidden');
   }, 480);
@@ -649,6 +794,7 @@ function activateBoard() {
   const sk = BOARD_SKINS.find(s => s.id === save.activeBoard) || BOARD_SKINS[0];
   burst(state.x, state.y + 0.4, 0, sk.glow, 16, 6.8, 0.9);
   showToast(`🛹 ${sk.name.toUpperCase()}!`, '#67e8f9');
+  recordMission('board', 1);
 }
 
 function breakBoard() {
@@ -735,11 +881,31 @@ window.addEventListener('pointercancel', endGesture);
 
 ui.playBtn.addEventListener('click', startGame);
 ui.retryBtn.addEventListener('click', startGame);
+if (ui.reviveBtn) ui.reviveBtn.addEventListener('click', reviveRun);
 ui.pauseBtn.addEventListener('click', togglePause);
 ui.resumeBtn.addEventListener('click', togglePause);
 ui.restartPauseBtn.addEventListener('click', startGame);
 ui.menuBtn.addEventListener('click', goMenu);
 ui.boardBtn.addEventListener('click', () => queueAction('board'));
+if (ui.shakeToggleBtn) {
+  ui.shakeToggleBtn.addEventListener('click', () => {
+    save.reduceShake = !save.reduceShake;
+    persist();
+    applyGraphics();
+    sfx.lane();
+  });
+}
+if (ui.gfxToggleBtn) {
+  ui.gfxToggleBtn.addEventListener('click', () => {
+    const order = ['auto', 'high', 'low'];
+    const next = order[(order.indexOf(save.graphics || 'auto') + 1) % order.length];
+    save.graphics = next;
+    persist();
+    applyGraphics();
+    resize();
+    sfx.lane();
+  });
+}
 ui.muteBtn.addEventListener('click', () => {
   const m = sfx.toggleMute();
   ui.muteBtn.textContent = m ? '🔇' : '🔊';
@@ -763,6 +929,7 @@ const cSkyDayMid = new THREE.Color(0x67d4ff), cSkySunMid = new THREE.Color(0xf97
 const cSkyDayBot = new THREE.Color(0xfde68a), cSkySunBot = new THREE.Color(0xfda4af), cSkyNightBot = new THREE.Color(0x312e81);
 const cFogDay = new THREE.Color(0x9be0ff), cFogSun = new THREE.Color(0xfdba74), cFogNight = new THREE.Color(0x1e293b);
 const cSunDay = new THREE.Color(0xfff6dc), cSunSet = new THREE.Color(0xffb47a), cSunNight = new THREE.Color(0x93c5fd);
+const cLampDay = new THREE.Color(0xfef08a), cLampNight = new THREE.Color(0x67e8f9);
 
 function updateAtmosphere() {
   // Ciclo de 2400m: 0..1 Dia->Pôr do sol, 1..2 Pôr do sol->Noite Neon, 2..3 Noite->Dia
@@ -778,6 +945,7 @@ function updateAtmosphere() {
     hemi.intensity = 1.08 - t * 0.16;
     rimLight.intensity = 0.52 + t * 0.28;
     env.sun.position.y = 68 - t * 38;
+    env.lampMat.color.copy(cLampDay);
     for (const bm of env.bMats) bm.emissiveIntensity = 0.08 + t * 0.52;
   } else if (ph < 2) {
     const t = ph - 1;
@@ -790,6 +958,7 @@ function updateAtmosphere() {
     hemi.intensity = 0.92 - t * 0.22;
     rimLight.intensity = 0.8 + t * 0.35;
     env.sun.position.y = 30 - t * 20;
+    env.lampMat.color.copy(cLampDay).lerp(cLampNight, t);
     for (const bm of env.bMats) bm.emissiveIntensity = 0.6 + t * 0.45;
   } else {
     const t = ph - 2;
@@ -802,6 +971,7 @@ function updateAtmosphere() {
     hemi.intensity = 0.7 + t * 0.38;
     rimLight.intensity = 1.15 - t * 0.63;
     env.sun.position.y = 10 + t * 58;
+    env.lampMat.color.copy(cLampNight).lerp(cLampDay, t);
     for (const bm of env.bMats) bm.emissiveIntensity = 1.05 - t * 0.97;
   }
   env.sunHalo.position.copy(env.sun.position);
@@ -832,7 +1002,7 @@ function update(rawDt) {
     if (shockTimer <= 0) shockRing.visible = false;
   }
 
-  const shakeAmp = trauma * trauma;
+  const shakeAmp = save.reduceShake ? 0 : trauma * trauma;
   const shakeX = shakeAmp > 0.001 ? Math.sin(shakeT * 1.7) * shakeAmp * 0.48 : 0;
   const shakeY = shakeAmp > 0.001 ? Math.sin(shakeT * 2.3) * shakeAmp * 0.36 : 0;
   const shakeRoll = shakeAmp > 0.001 ? Math.sin(shakeT * 1.1) * shakeAmp * 0.045 : 0;
@@ -947,6 +1117,15 @@ function update(rawDt) {
     showToast('🏆 NOVO RECORDE!', '#fde047');
   }
 
+  const curDistM = Math.floor(distance);
+  if (curDistM >= lastDistMission + 10) {
+    recordMission('dist', curDistM - lastDistMission);
+    lastDistMission = curDistM;
+  }
+
+  // Reseta indicadores aéreos de trem expresso
+  const laneExpress = [false, false, false];
+
   // Obstáculos + física de suporte (rampas, tetos de trem e ledge-mantle!)
   let supportY = 0;
   for (let i = obstacles.length - 1; i >= 0; i--) {
@@ -960,6 +1139,7 @@ function update(rawDt) {
       for (const b of o.mesh.userData.beacons) {
         if (b.material) b.material.opacity = b.isSprite ? pulse : (0.14 + pulse * 0.14);
       }
+      if (o.z > -98 && o.z < -12) laneExpress[o.lane + 1] = true;
       if (!o.horned && o.z > -88 && o.z < -24) { o.horned = true; sfx.horn(); }
     }
 
@@ -969,6 +1149,13 @@ function update(rawDt) {
       else factory.releaseBarrier(o.mesh);
       obstacles.splice(i, 1);
       continue;
+    }
+
+    // Distance shadow culling: só projeta sombra quem está dentro do frustum!
+    if (o.mesh.userData.casters) {
+      const inShadow = o.z > -44 && (o.z - o.len) < 8;
+      const cs = o.mesh.userData.casters;
+      for (let k = 0; k < cs.length; k++) cs[k].castShadow = inShadow;
     }
 
     const ox = o.lane * LANE_W;
@@ -998,6 +1185,7 @@ function update(rawDt) {
         sfx.closeCall();
         popEl(ui.scoreVal);
         showToast(`⚡ RASPÃO! +${worth * mult}`, '#fde047');
+        recordMission('raspao', 1);
       }
     }
 
@@ -1114,6 +1302,7 @@ function update(rawDt) {
     const hitZ = c.magneted ? (c.z > -2.0 && c.z < 2.0) : (prevCZ <= 1.25 && c.z >= -1.35);
     if (hitZ && Math.abs(state.x - c.x) < 1.4 && Math.abs(state.y + 1.0 - c.y) < 1.9) {
       runCoins++; score += 10 * mult; sfx.coin();
+      recordMission('coin', 1);
       popEl(ui.coinsVal);
       ui.coinsVal.style.color = sfx.combo >= 5 ? '#fde047' : '#ffffff';
       burst(c.x, c.y, 0, 0xfde047, 5, 3.6, 0.72);
@@ -1132,6 +1321,7 @@ function update(rawDt) {
     if (pu.z > 12) { scene.remove(pu.mesh); factory.releasePowerup(pu.mesh); powerups.splice(i, 1); continue; }
     if (prevPZ <= 1.35 && pu.z >= -1.45 && Math.abs(state.x - pu.lane * LANE_W) < 1.5 && Math.abs(state.y + 1.0 - pu.y) < 2.15) {
       sfx.powerup(); addTrauma(0.14);
+      recordMission('powerup', 1);
       burst(pu.lane * LANE_W, pu.y, 0, 0x38bdf8, 14, 5.8, 0.85);
       if (pu.kind === 'magnet') { state.magnet = 11; showToast('🧲 IMÃ DE MOEDAS!', '#f87171'); }
       else if (pu.kind === 'sneakers') { state.sneakers = 11; heroine.setSuperShoes(true); showToast('👟 SUPER TÊNIS!', '#4ade80'); }
@@ -1140,6 +1330,35 @@ function update(rawDt) {
       else if (pu.kind === 'board') { boardsLeft++; ui.boardCount.textContent = boardsLeft; showToast('🛹 +1 PRANCHA!', '#67e8f9'); }
       scene.remove(pu.mesh); factory.releasePowerup(pu.mesh); powerups.splice(i, 1);
     }
+  }
+
+  // Chevrons aéreos de alerta de trem expresso por faixa
+  const warnPulse = 0.4 + Math.abs(Math.sin(time * 14)) * 0.55;
+  for (let l = 0; l < 3; l++) {
+    const show = laneExpress[l];
+    env.laneWarns[l].visible = show;
+    if (show) {
+      env.laneWarns[l].position.y = 4.95 + Math.sin(time * 16) * 0.16;
+      env.laneWarnMats[l].opacity = warnPulse;
+    }
+  }
+
+  // Passos sutis sincronizados ao ritmo quando no chão (sem poluir durante prancha/jetpack/rolamento)
+  if (!state.airborne && state.jetpack <= 0 && state.board <= 0 && state.rolling <= 0) {
+    const strideSign = Math.sin(state.runPhase) >= 0 ? 1 : -1;
+    if (strideSign !== lastStrideSign) {
+      lastStrideSign = strideSign;
+      sfx.footstep();
+    }
+  }
+
+  // Aviso sonoro discreto nos últimos 2 segundos de Jetpack ou Prancha
+  const expT = state.jetpack > 0 && state.jetpack <= 2.1 ? state.jetpack : (state.board > 0 && state.board <= 2.1 ? state.board : 0);
+  if (expT > 0) {
+    const sec = Math.ceil(expT);
+    if (sec !== lastWarnSec && sec <= 2) { lastWarnSec = sec; sfx.warnTick(); }
+  } else {
+    lastWarnSec = -1;
   }
 
   // Spawn contínuo
@@ -1158,7 +1377,7 @@ function update(rawDt) {
   camBank += (targetBank - camBank) * Math.min(1, dt * 9);
 
   const targetCamX = state.x * 0.68;
-  const targetCamY = (portrait ? 5.25 : 4.9) + state.y * 0.62 + (state.jetpack > 0 ? 1.4 : 0);
+  const targetCamY = Math.min(9.9, (portrait ? 5.25 : 4.9) + state.y * 0.62 + (state.jetpack > 0 ? 1.2 : 0));
   const targetCamZ = portrait ? 9.1 : 7.5;
   camRigX += (targetCamX - camRigX) * Math.min(1, dt * 10);
   camRigY += (targetCamY - camRigY) * Math.min(1, dt * 9);
@@ -1172,6 +1391,12 @@ function update(rawDt) {
   ui.scoreVal.textContent = Math.floor(score).toLocaleString('pt-BR');
   ui.coinsVal.textContent = runCoins.toLocaleString('pt-BR');
   ui.multBadge.textContent = `x${mult}`;
+  if (ui.distHud) ui.distHud.textContent = `${Math.floor(distance)} m`;
+  if (ui.comboBadge) {
+    const comboActive = sfx.combo >= 4 && (performance.now() - sfx.lastCoinMs) < 750;
+    ui.comboBadge.classList.toggle('hidden', !comboActive);
+    if (comboActive) ui.comboBadge.textContent = `🔥 x${sfx.combo}`;
+  }
   renderPowHud();
 }
 

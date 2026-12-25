@@ -208,4 +208,21 @@ export class SoundEngine {
     this.tone(587, 880, 0.09, 'triangle', 0.085, 0);
     this.tone(880, 1175, 0.16, 'triangle', 0.095, 0.075);
   }
+  footstep() {
+    const f = 82 + Math.random() * 24;
+    this.tone(f, 44, 0.04, 'sine', 0.022);
+  }
+  mission() {
+    this.tone(587.3, 587.3, 0.08, 'triangle', 0.09, 0);
+    this.tone(740, 740, 0.08, 'triangle', 0.09, 0.07);
+    this.tone(880, 880, 0.09, 'triangle', 0.1, 0.14);
+    this.tone(1174.7, 1318.5, 0.24, 'triangle', 0.11, 0.22);
+  }
+  revive() {
+    this.tone(240, 620, 0.22, 'triangle', 0.1, 0);
+    this.tone(480, 980, 0.26, 'sine', 0.08, 0.09);
+  }
+  warnTick() {
+    this.tone(880, 660, 0.06, 'sine', 0.045);
+  }
 }

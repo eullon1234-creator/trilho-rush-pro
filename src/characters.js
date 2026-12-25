@@ -4,7 +4,9 @@ export const BOARD_SKINS = [
   { id: 'neon',   name: 'Ciano Neon',   price: 0,   deck: 0x06b6d4, trim: 0x67e8f9, glow: 0x22d3ee },
   { id: 'brasil', name: 'Verde Brasil', price: 100, deck: 0x10b981, trim: 0xfacc15, glow: 0x4ade80 },
   { id: 'fogo',   name: 'Chama Turbo',  price: 250, deck: 0xef4444, trim: 0xf97316, glow: 0xfb923c },
+  { id: 'galaxy', name: 'Roxa Galaxy',  price: 350, deck: 0x9333ea, trim: 0xe879f9, glow: 0xc084fc },
   { id: 'ouro',   name: 'Ouro Real',    price: 500, deck: 0xeab308, trim: 0xfef08a, glow: 0xfde047 },
+  { id: 'gelo',   name: 'Gelo Ártico',  price: 650, deck: 0x38bdf8, trim: 0xe0f2fe, glow: 0x7dd3fc },
 ];
 
 function mat(color, opts = {}) {
@@ -135,7 +137,7 @@ export function buildHeroine(tex) {
     sideLock.position.set(s * 0.268, -0.1, 0.04);
     sideLock.rotation.z = s * -0.16;
     sideLock.scale.set(0.84, 1.0, 0.78);
-    sideLock.castShadow = true;
+    sideLock.castShadow = false;
     headGroup.add(sideLock);
 
     const earLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.3, 6, 10), hairHiMat);
@@ -165,7 +167,7 @@ export function buildHeroine(tex) {
     );
     drape.scale.set(sp.rx, sp.ry, sp.rz);
     drape.position.y = -sp.ry * 0.55;
-    drape.castShadow = true;
+    drape.castShadow = i === 0;
     piv.add(drape);
 
     // Pequeno acabamento suave nos ombros/pontas para silhueta de anime/cartoon limpa
@@ -348,6 +350,16 @@ export function buildHeroine(tex) {
   invulnRing.visible = false;
   root.add(invulnRing);
 
+  // Aura magnética pulsante 3D quando o Imã está ativo!
+  const magnetRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.05, 0.05, 8, 28),
+    new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.65, depthWrite: false })
+  );
+  magnetRing.rotation.x = Math.PI * 0.5;
+  magnetRing.position.y = 1.05;
+  magnetRing.visible = false;
+  root.add(magnetRing);
+
   function setBoardSkin(skin) {
     deckMat.color.setHex(skin.deck);
     deckMat.emissive.setHex(skin.deck);
@@ -359,7 +371,7 @@ export function buildHeroine(tex) {
   return {
     root, bodyPivot, hips, torso, headGroup, blinkMesh,
     hairSegs, armL, armR, legL, legR,
-    jetpack, flames, board, shadowBlob, invulnRing, setBoardSkin,
+    jetpack, flames, board, shadowBlob, invulnRing, magnetRing, setBoardSkin,
     setSuperShoes(on) {
       legL.glowPad.visible = on;
       legR.glowPad.visible = on;
@@ -385,6 +397,16 @@ export function buildHeroine(tex) {
         invulnRing.material.opacity = 0.35 + Math.sin(time * 18) * 0.25;
       } else {
         invulnRing.visible = false;
+      }
+
+      // Aura pulsante do Imã
+      if (state.magnet > 0 && state.mode === 'playing') {
+        magnetRing.visible = true;
+        const mp = (time * 2.2) % 1;
+        magnetRing.scale.setScalar(0.65 + mp * 0.9);
+        magnetRing.material.opacity = (1 - mp) * 0.65;
+      } else {
+        magnetRing.visible = false;
       }
 
       // Squash & stretch visual (não altera hitbox!)
