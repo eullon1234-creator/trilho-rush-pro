@@ -301,10 +301,17 @@ function flashVignette(color = 'rgba(249,115,22,0.42)', dur = 0.28) {
   vignetteTimer = dur;
 }
 
+const popTimers = new WeakMap();
+let toastPopTimer = null;
+let recordCelebrated = false;
+let startBest = 0;
+
 function popEl(el) {
   if (!el) return;
   el.style.transform = 'scale(1.18)';
-  setTimeout(() => { el.style.transform = 'scale(1)'; }, 110);
+  const prev = popTimers.get(el);
+  if (prev) clearTimeout(prev);
+  popTimers.set(el, setTimeout(() => { el.style.transform = 'scale(1)'; popTimers.delete(el); }, 110));
 }
 
 function showToast(text, color = '#fde047') {
@@ -312,7 +319,8 @@ function showToast(text, color = '#fde047') {
   ui.toastText.style.color = color;
   ui.toast.style.opacity = '1';
   ui.toast.style.transform = 'translateY(0) scale(1.06)';
-  setTimeout(() => { ui.toast.style.transform = 'translateY(0) scale(1)'; }, 120);
+  if (toastPopTimer) clearTimeout(toastPopTimer);
+  toastPopTimer = setTimeout(() => { ui.toast.style.transform = 'translateY(0) scale(1)'; toastPopTimer = null; }, 120);
   toastTimer = 1.1;
 }
 
@@ -385,14 +393,17 @@ function spawnWave(zBase) {
     return 32;
   }
   if (pat === 2) {
-    // Expresso com corredor seguro garantido e velocidade calibrada para não invadir a onda anterior
+    // Expresso com velocidade calibrada + distância extra para nunca invadir a onda anterior
     const [lm, lc, lb] = shuf(lanes);
-    addTrain('train_moving', lm, zBase - 30, 15, 0, 12 + diff * 11);
+    const extraSpd = 7 + diff * 8;
+    const travelRatio = extraSpd / Math.max(20, speed);
+    const safeOffset = 22 + Math.round(travelRatio * 48);
+    addTrain('train_moving', lm, zBase - safeOffset, 15, 0, extraSpd);
     addCoinLine(lc, zBase, 6, 2.6, 0.95);
     addBarrier('barrier_low', lb, zBase - 4);
-    addBarrier('barrier_high', lb, zBase - 17);
+    addBarrier('barrier_high', lb, zBase - 18);
     maybePowerup(lc, zBase - 18, 1.25);
-    return 36;
+    return 38;
   }
   if (pat === 3) {
     const ord = shuf(lanes);
@@ -403,15 +414,15 @@ function spawnWave(zBase) {
     addBarrier('barrier_high', ord[0], zBase - 14);
     addCoinLine(ord[1], zBase - 11, 4, 2.4, 0.95);
     maybePowerup(ord[1], zBase - 22, 1.25);
-    return 32;
+    return 34;
   }
   if (pat === 4) {
     const side = Math.random() > 0.5 ? 1 : -1;
     addTrain('train_ramp', side, zBase - RAMP_LEN, 14, rp());
     addTrain('train', 0, zBase - RAMP_LEN - 12, 16, rp());
     addTrain('train', -side, zBase - 4, 14, rp());
-    addCoinLine(side, zBase - RAMP_LEN - 1, 5, 2.5, TRAIN_H + 1.0);
-    addCoinLine(0, zBase - RAMP_LEN - 14, 5, 2.6, TRAIN_H + 1.0);
+    addCoinLine(side, zBase - RAMP_LEN - 1, 5, 2.4, TRAIN_H + 1.0);
+    addCoinLine(0, zBase - RAMP_LEN - 13, 5, 2.5, TRAIN_H + 1.05, 0.9);
     maybePowerup(0, zBase - RAMP_LEN - 20, TRAIN_H + 1.35);
     return 44;
   }
@@ -428,11 +439,13 @@ function spawnWave(zBase) {
   const free = lanes[Math.floor(Math.random() * 3)];
   addCoinLine(free, zBase, 8, 2.5, 0.95);
   for (const l of lanes) if (l !== free) {
-    const moving = diff > 0.25 && Math.random() < 0.45;
-    addTrain(moving ? 'train_moving' : 'train', l, zBase - (moving ? 24 : 4), 14, rp(), moving ? 11 + diff * 10 : 0);
+    const moving = diff > 0.3 && Math.random() < 0.4;
+    const extraSpd = moving ? 6 + diff * 7 : 0;
+    const offset = moving ? 18 + Math.round((extraSpd / Math.max(20, speed)) * 42) : 4;
+    addTrain(moving ? 'train_moving' : 'train', l, zBase - offset, 14, rp(), extraSpd);
   }
   maybePowerup(free, zBase - 11, 1.25);
-  return 34;
+  return 36;
 }
 
 function spawnJetpackCoins(zStart) {
@@ -494,6 +507,7 @@ function resetRun() {
   clearEntities();
   distance = 0; score = 0; runCoins = 0; speed = BASE_SPEED; playElapsed = 0;
   boardsLeft = 3; trauma = 0; hitStop = 0; shockTimer = 0; vignetteTimer = 0;
+  camBank = 0; recordCelebrated = false; startBest = save.best;
   bufferedAction = null; bufferTimer = 0; lastPat = -1;
   wasAirborne = false; fastFalling = false;
   if (ui.vignette) ui.vignette.style.opacity = '0';
@@ -507,8 +521,10 @@ function resetRun() {
   heroine.setSuperShoes(false);
   shockRing.visible = false;
   sfx.setSpeedRatio(0);
+  sfx.reset();
 
   addCoinLine(0, -14, 5, 2.6, 0.95);
+  syncCoinsMesh();
   lastPatternZ = -36;
   while (lastPatternZ > -VIEW_DIST - 30) lastPatternZ -= spawnWave(lastPatternZ);
   syncMeta();
@@ -646,6 +662,7 @@ function breakBoard() {
   shockTimer = 0.48;
   burst(state.x, state.y + 1, 0, 0x22d3ee, 24, 9.2, 0.95);
   showToast('SALVO PELA PRANCHA!', '#67e8f9');
+  if (state.y > 0.5 && state.jetpack <= 0) state.vy = Math.max(state.vy, 7.5);
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
     if (o.z > -26 && o.z - o.len < 2) {
@@ -686,26 +703,29 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') queueAction('board');
 });
 
-let tx0 = 0, ty0 = 0, activePointerId = null, didSwipeInGesture = false;
+// Swipe 1:1 estilo Subway Surfers: exatamente 1 ação por gesto (nunca pula 2 faixas!)
+const SWIPE_THRESHOLD = 30;
+let tx0 = 0, ty0 = 0, activePointerId = null, swipeLocked = false;
 window.addEventListener('pointerdown', (e) => {
   if (mode !== 'playing') return;
   if (e.target && e.target.closest && e.target.closest('button')) return;
-  tx0 = e.clientX; ty0 = e.clientY; activePointerId = e.pointerId; didSwipeInGesture = false;
+  tx0 = e.clientX; ty0 = e.clientY; activePointerId = e.pointerId; swipeLocked = false;
 });
 window.addEventListener('pointermove', (e) => {
-  if (mode !== 'playing' || activePointerId === null || e.pointerId !== activePointerId) return;
+  if (mode !== 'playing' || activePointerId === null || e.pointerId !== activePointerId || swipeLocked) return;
   const dx = e.clientX - tx0, dy = e.clientY - ty0;
-  if (Math.abs(dx) > 22 || Math.abs(dy) > 22) {
-    // Reseta âncora para permitir encadear swipes (ex.: esquerda → cima) sem soltar o dedo!
-    tx0 = e.clientX; ty0 = e.clientY; didSwipeInGesture = true;
-    if (Math.abs(dx) > Math.abs(dy)) queueAction(dx > 0 ? 'right' : 'left');
+  if (Math.abs(dx) >= SWIPE_THRESHOLD || Math.abs(dy) >= SWIPE_THRESHOLD) {
+    swipeLocked = true;
+    if (Math.abs(dx) >= Math.abs(dy)) queueAction(dx > 0 ? 'right' : 'left');
     else queueAction(dy < 0 ? 'jump' : 'roll');
   }
 }, { passive: true });
 function endGesture(e) {
   if (activePointerId === null || e.pointerId !== activePointerId) return;
+  const wasSwipe = swipeLocked;
   activePointerId = null;
-  if (!didSwipeInGesture && mode === 'playing' && !(e.target && e.target.closest && e.target.closest('button'))) {
+  swipeLocked = false;
+  if (!wasSwipe && mode === 'playing' && !(e.target && e.target.closest && e.target.closest('button'))) {
     const now = performance.now();
     if (now - lastTapMs < 280) { queueAction('board'); lastTapMs = 0; } else lastTapMs = now;
   }
@@ -727,8 +747,9 @@ ui.muteBtn.addEventListener('click', () => {
 });
 ui.musicBtn.addEventListener('click', () => {
   const on = sfx.toggleMusic();
-  ui.musicBtn.textContent = on ? '🎵' : '🎶';
-  ui.musicBtn.style.opacity = on ? '1' : '0.5';
+  ui.musicBtn.textContent = '♪';
+  ui.musicBtn.style.color = on ? '#fde047' : '#94a3b8';
+  ui.musicBtn.style.opacity = on ? '1' : '0.55';
   if (on && mode === 'playing') sfx.startBeat();
 });
 ui.openShopBtn.addEventListener('click', () => { renderShop(); ui.shopOverlay.classList.remove('hidden'); });
@@ -737,24 +758,53 @@ ui.closeShopBtn.addEventListener('click', () => ui.shopOverlay.classList.add('hi
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'playing') togglePause(); });
 
 // ================== CICLO DE ILUMINAÇÃO (Dia → Pôr do sol → Noite neon) ==================
-const cSkyDayTop = new THREE.Color(0x0284c7), cSkySunTop = new THREE.Color(0x4c1d95);
-const cSkyDayMid = new THREE.Color(0x67d4ff), cSkySunMid = new THREE.Color(0xf97316);
-const cSkyDayBot = new THREE.Color(0xfde68a), cSkySunBot = new THREE.Color(0xfda4af);
-const cFogDay = new THREE.Color(0x9be0ff), cFogSun = new THREE.Color(0xfdba74);
-const cSunDay = new THREE.Color(0xfff6dc), cSunSet = new THREE.Color(0xffb47a);
+const cSkyDayTop = new THREE.Color(0x0284c7), cSkySunTop = new THREE.Color(0x581c87), cSkyNightTop = new THREE.Color(0x0f172a);
+const cSkyDayMid = new THREE.Color(0x67d4ff), cSkySunMid = new THREE.Color(0xf97316), cSkyNightMid = new THREE.Color(0x1e3a8a);
+const cSkyDayBot = new THREE.Color(0xfde68a), cSkySunBot = new THREE.Color(0xfda4af), cSkyNightBot = new THREE.Color(0x312e81);
+const cFogDay = new THREE.Color(0x9be0ff), cFogSun = new THREE.Color(0xfdba74), cFogNight = new THREE.Color(0x1e293b);
+const cSunDay = new THREE.Color(0xfff6dc), cSunSet = new THREE.Color(0xffb47a), cSunNight = new THREE.Color(0x93c5fd);
 
 function updateAtmosphere() {
-  const cyc = (distance / 800) % 2;
-  const dusk = cyc < 1 ? cyc : 2 - cyc;
-  sky.uniforms.topColor.value.copy(cSkyDayTop).lerp(cSkySunTop, dusk * 0.72);
-  sky.uniforms.midColor.value.copy(cSkyDayMid).lerp(cSkySunMid, dusk * 0.85);
-  sky.uniforms.botColor.value.copy(cSkyDayBot).lerp(cSkySunBot, dusk * 0.65);
-  fog.color.copy(cFogDay).lerp(cFogSun, dusk * 0.65);
-  sunLight.color.copy(cSunDay).lerp(cSunSet, dusk * 0.75);
-  sunLight.intensity = 1.85 - dusk * 0.45;
-  env.sun.position.y = 68 - dusk * 44;
+  // Ciclo de 2400m: 0..1 Dia->Pôr do sol, 1..2 Pôr do sol->Noite Neon, 2..3 Noite->Dia
+  const ph = (distance / 800) % 3;
+  if (ph < 1) {
+    const t = ph;
+    sky.uniforms.topColor.value.copy(cSkyDayTop).lerp(cSkySunTop, t);
+    sky.uniforms.midColor.value.copy(cSkyDayMid).lerp(cSkySunMid, t);
+    sky.uniforms.botColor.value.copy(cSkyDayBot).lerp(cSkySunBot, t);
+    fog.color.copy(cFogDay).lerp(cFogSun, t);
+    sunLight.color.copy(cSunDay).lerp(cSunSet, t);
+    sunLight.intensity = 1.85 - t * 0.45;
+    hemi.intensity = 1.08 - t * 0.16;
+    rimLight.intensity = 0.52 + t * 0.28;
+    env.sun.position.y = 68 - t * 38;
+    for (const bm of env.bMats) bm.emissiveIntensity = 0.08 + t * 0.52;
+  } else if (ph < 2) {
+    const t = ph - 1;
+    sky.uniforms.topColor.value.copy(cSkySunTop).lerp(cSkyNightTop, t);
+    sky.uniforms.midColor.value.copy(cSkySunMid).lerp(cSkyNightMid, t);
+    sky.uniforms.botColor.value.copy(cSkySunBot).lerp(cSkyNightBot, t);
+    fog.color.copy(cFogSun).lerp(cFogNight, t);
+    sunLight.color.copy(cSunSet).lerp(cSunNight, t);
+    sunLight.intensity = 1.4 - t * 0.35;
+    hemi.intensity = 0.92 - t * 0.22;
+    rimLight.intensity = 0.8 + t * 0.35;
+    env.sun.position.y = 30 - t * 20;
+    for (const bm of env.bMats) bm.emissiveIntensity = 0.6 + t * 0.45;
+  } else {
+    const t = ph - 2;
+    sky.uniforms.topColor.value.copy(cSkyNightTop).lerp(cSkyDayTop, t);
+    sky.uniforms.midColor.value.copy(cSkyNightMid).lerp(cSkyDayMid, t);
+    sky.uniforms.botColor.value.copy(cSkyNightBot).lerp(cSkyDayBot, t);
+    fog.color.copy(cFogNight).lerp(cFogDay, t);
+    sunLight.color.copy(cSunNight).lerp(cSunDay, t);
+    sunLight.intensity = 1.05 + t * 0.8;
+    hemi.intensity = 0.7 + t * 0.38;
+    rimLight.intensity = 1.15 - t * 0.63;
+    env.sun.position.y = 10 + t * 58;
+    for (const bm of env.bMats) bm.emissiveIntensity = 1.05 - t * 0.97;
+  }
   env.sunHalo.position.copy(env.sun.position);
-  for (const bm of env.bMats) bm.emissiveIntensity = 0.08 + dusk * 0.62;
 }
 
 function setCamFov(targetFov) {
@@ -890,6 +940,13 @@ function update(rawDt) {
   state.laneVel = (state.x - prevX) / Math.max(dt, 0.001);
   state.runPhase += dt * (speed * 0.48);
 
+  if (!recordCelebrated && startBest > 0 && Math.floor(score) > startBest) {
+    recordCelebrated = true;
+    sfx.record();
+    burst(state.x, state.y + 1.4, -0.5, 0xfde047, 20, 7.5, 0.95);
+    showToast('🏆 NOVO RECORDE!', '#fde047');
+  }
+
   // Obstáculos + física de suporte (rampas, tetos de trem e ledge-mantle!)
   let supportY = 0;
   for (let i = obstacles.length - 1; i >= 0; i--) {
@@ -900,8 +957,10 @@ function update(rawDt) {
 
     if (o.type === 'train_moving') {
       const pulse = 0.55 + Math.sin(time * 22) * 0.35;
-      for (const b of o.mesh.userData.beacons) if (b.material) b.material.opacity = b.isSprite ? pulse : 0.16;
-      if (!o.horned && o.z > -86 && o.z < -24) { o.horned = true; sfx.horn(); }
+      for (const b of o.mesh.userData.beacons) {
+        if (b.material) b.material.opacity = b.isSprite ? pulse : (0.14 + pulse * 0.14);
+      }
+      if (!o.horned && o.z > -88 && o.z < -24) { o.horned = true; sfx.horn(); }
     }
 
     if (o.z - o.len > 18) {
@@ -931,7 +990,7 @@ function update(rawDt) {
     }
 
     // Bônus RASPÃO! em trens e barreiras quando desvia bem perto
-    if (!o.closeCalled && o.z > 0.2 && o.z < 2.2 && dx > 1.24 && dx < 3.45 && state.y < 2.9) {
+    if (!o.closeCalled && prevZ <= 2.4 && o.z >= 0.2 && dx > 1.24 && dx < 3.45 && state.y < 2.9) {
       const worth = o.type === 'train_moving' ? 50 : 25;
       if (o.type === 'train_moving' || (o.type.startsWith('train') && dx < 2.65) || (o.type.startsWith('barrier') && dx < 2.35 && playElapsed > 1.5)) {
         o.closeCalled = true;
@@ -942,22 +1001,22 @@ function update(rawDt) {
       }
     }
 
-    // Colisões
+    // Colisões contínuas em Z (sem tunelamento em alta velocidade!)
     if (state.jetpack <= 0 && !o.hit && state.invuln <= 0 && dx < 1.24) {
       if (o.type === 'barrier_low') {
-        if (o.z > -0.5 && o.z < 0.55 && state.y < 1.05) {
+        if (prevZ <= 0.55 && o.z >= -0.5 && state.y < 1.05) {
           o.hit = true;
           if (state.board > 0) breakBoard(); else gameOver('Você tropeçou na barreira!');
         }
       } else if (o.type === 'barrier_high') {
         const pTop = state.rolling > 0 ? 0.85 : 2.15;
-        if (o.z > -0.5 && o.z < 0.55 && pTop > 1.55 && state.y < 2.95) {
+        if (prevZ <= 0.55 && o.z >= -0.5 && pTop > 1.55 && state.y < 2.95) {
           o.hit = true;
           if (state.board > 0) breakBoard(); else gameOver('Você bateu na placa suspensa!');
         }
       } else if (o.type.startsWith('train')) {
-        if (0 <= o.z + 0.4 && 0 >= o.z - o.len - 0.2 && state.y < TRAIN_H - 0.78) {
-          const frontal = prevZ <= -0.15 && o.z > -0.45;
+        if (0 <= o.z + 0.45 && 0 >= o.z - o.len - 0.2 && state.y < TRAIN_H - 0.78) {
+          const frontal = prevZ <= -0.05 && o.z >= -0.55;
           if (frontal || dx < 0.68) {
             o.hit = true;
             if (state.board > 0) breakBoard();
@@ -1036,38 +1095,42 @@ function update(rawDt) {
     burst(state.x + (Math.random() - 0.5) * 0.36, state.groundY + 0.08, 0.25, state.board > 0 ? sk.glow : 0xdbeafe, 1, 1.5, 0.55);
   }
 
-  // Moedas (1 único InstancedMesh draw call!)
+  // Moedas (1 único InstancedMesh draw call + detecção contínua em Z!)
   const magOn = state.magnet > 0;
   for (let i = coins.length - 1; i >= 0; i--) {
     const c = coins[i];
+    const prevCZ = c.z;
     c.z += speed * dt;
     c.phase += dt * 4.5;
     c.rotY += dt * 3.6;
     if (magOn && c.z > -26 && c.z < 2) c.magneted = true;
     if (c.magneted) {
-      const mPull = Math.min(1, dt * 17);
+      const mPull = Math.min(1, dt * 18);
       c.x += (state.x - c.x) * mPull;
       c.y += (state.y + 1.0 - c.y) * mPull;
       c.z += (0 - c.z) * mPull;
     }
     if (c.z > 12) { coins.splice(i, 1); continue; }
-    if (Math.abs(state.x - c.x) < 1.38 && Math.abs(state.y + 1.0 - c.y) < 1.85 && c.z > -1.3 && c.z < 1.2) {
+    const hitZ = c.magneted ? (c.z > -2.0 && c.z < 2.0) : (prevCZ <= 1.25 && c.z >= -1.35);
+    if (hitZ && Math.abs(state.x - c.x) < 1.4 && Math.abs(state.y + 1.0 - c.y) < 1.9) {
       runCoins++; score += 10 * mult; sfx.coin();
       popEl(ui.coinsVal);
+      ui.coinsVal.style.color = sfx.combo >= 5 ? '#fde047' : '#ffffff';
       burst(c.x, c.y, 0, 0xfde047, 5, 3.6, 0.72);
       coins.splice(i, 1);
     }
   }
   syncCoinsMesh();
 
-  // Power-ups (com pool!)
+  // Power-ups (com pool + detecção contínua em Z!)
   for (let i = powerups.length - 1; i >= 0; i--) {
     const pu = powerups[i];
+    const prevPZ = pu.z;
     pu.z += speed * dt; pu.phase += dt * 3.8;
     pu.mesh.position.set(pu.lane * LANE_W, pu.y + Math.sin(pu.phase) * 0.28, pu.z);
     pu.mesh.rotation.y += dt * 2.4;
     if (pu.z > 12) { scene.remove(pu.mesh); factory.releasePowerup(pu.mesh); powerups.splice(i, 1); continue; }
-    if (Math.abs(state.x - pu.lane * LANE_W) < 1.48 && Math.abs(state.y + 1.0 - pu.y) < 2.1 && pu.z > -1.4 && pu.z < 1.3) {
+    if (prevPZ <= 1.35 && pu.z >= -1.45 && Math.abs(state.x - pu.lane * LANE_W) < 1.5 && Math.abs(state.y + 1.0 - pu.y) < 2.15) {
       sfx.powerup(); addTrauma(0.14);
       burst(pu.lane * LANE_W, pu.y, 0, 0x38bdf8, 14, 5.8, 0.85);
       if (pu.kind === 'magnet') { state.magnet = 11; showToast('🧲 IMÃ DE MOEDAS!', '#f87171'); }

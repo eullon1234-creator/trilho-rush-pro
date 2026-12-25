@@ -193,6 +193,17 @@ export class SoundEngine {
     this.tone(220, 214, 0.38, 'sawtooth', 0.036);
     this.tone(277, 270, 0.38, 'sawtooth', 0.028);
   }
+  reset() {
+    this.step = 0;
+    this.combo = 0;
+    this.lastCoinMs = 0;
+  }
+  record() {
+    this.tone(523.25, 523.25, 0.09, 'triangle', 0.09, 0);
+    this.tone(659.25, 659.25, 0.09, 'triangle', 0.09, 0.08);
+    this.tone(783.99, 783.99, 0.1, 'triangle', 0.1, 0.16);
+    this.tone(1046.5, 1174.7, 0.28, 'triangle', 0.11, 0.25);
+  }
   buy() {
     this.tone(587, 880, 0.09, 'triangle', 0.085, 0);
     this.tone(880, 1175, 0.16, 'triangle', 0.095, 0.075);

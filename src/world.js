@@ -478,39 +478,94 @@ export function createAssetFactories(tex) {
   const barrierPool = { barrier_low: [], barrier_high: [] };
   const powerupPool = { magnet: [], sneakers: [], jetpack: [], double: [], board: [] };
 
+  // Mescla múltiplas geometrias não-indexadas (pos/normal/uv) sem dependências extras
+  function mergeGeos(list) {
+    let total = 0;
+    const normed = list.map(g => {
+      const n = g.index ? g.toNonIndexed() : g.clone();
+      total += n.attributes.position.count;
+      return n;
+    });
+    const pos = new Float32Array(total * 3);
+    const norm = new Float32Array(total * 3);
+    const uv = new Float32Array(total * 2);
+    let off = 0;
+    for (const g of normed) {
+      const p = g.attributes.position.array;
+      const n = g.attributes.normal.array;
+      const u = g.attributes.uv.array;
+      pos.set(p, off * 3);
+      norm.set(n, off * 3);
+      uv.set(u, off * 2);
+      off += g.attributes.position.count;
+      g.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return merged;
+  }
+
+  // Geometrias mescladas cacheadas por comprimento de vagão (reduz ~11 → 3 draw calls por trem!)
+  const trainMergedCache = new Map();
+  function getTrainMerged(len) {
+    if (trainMergedCache.has(len)) return trainMergedCache.get(len);
+    const dmParts = [];
+    const ch = new THREE.BoxGeometry(TRAIN_W * 0.9, 0.34, len - 0.4);
+    ch.translate(0, 0.22, -len * 0.5);
+    dmParts.push(ch);
+    for (const wz of [-1.8, -len + 1.8]) {
+      for (const wx of [-TRAIN_W * 0.42, TRAIN_W * 0.42]) {
+        const w = wheelGeo.clone();
+        w.translate(wx, 0.32, wz);
+        dmParts.push(w);
+      }
+    }
+    const acParts = [];
+    const acCount = Math.max(2, Math.floor(len / 5));
+    for (let i = 0; i < acCount; i++) {
+      const ac = new THREE.BoxGeometry(1.5, 0.24, 2.2);
+      ac.translate(0, TRAIN_H + 0.08, -2.5 - i * (len - 4.5) / acCount);
+      acParts.push(ac);
+    }
+    const hlParts = [];
+    for (const lx of [-0.88, 0.88]) {
+      const h = hlGeo.clone();
+      h.translate(lx, 0.72, 0.05);
+      hlParts.push(h);
+    }
+    const pack = {
+      darkMetalGeo: mergeGeos(dmParts),
+      acGeo: mergeGeos(acParts),
+      hlGeoMerged: mergeGeos(hlParts),
+      carGeo: new THREE.BoxGeometry(TRAIN_W, TRAIN_H - 0.32, len),
+    };
+    dmParts.forEach(g => g.dispose());
+    acParts.forEach(g => g.dispose());
+    hlParts.forEach(g => g.dispose());
+    trainMergedCache.set(len, pack);
+    return pack;
+  }
+
   function buildTrainMesh(type, len, palIdx) {
     const pIdx = palIdx % TRAIN_META.length;
     const pm = trainPalMats[pIdx];
+    const mg = getTrainMerged(len);
     const g = new THREE.Group();
     const mats = [pm.side, pm.side, pm.roof, darkMetal, pm.body, pm.body];
 
-    const car = new THREE.Mesh(unitBoxGeo, mats);
-    car.scale.set(TRAIN_W, TRAIN_H - 0.32, len);
+    const car = new THREE.Mesh(mg.carGeo, mats);
     car.position.set(0, 0.32 + (TRAIN_H - 0.32) * 0.5, -len * 0.5);
     car.castShadow = true;
     car.receiveShadow = true;
     g.add(car);
 
-    const chassis = new THREE.Mesh(unitBoxGeo, darkMetal);
-    chassis.scale.set(TRAIN_W * 0.9, 0.34, len - 0.4);
-    chassis.position.set(0, 0.22, -len * 0.5);
-    g.add(chassis);
+    const chassisAndWheels = new THREE.Mesh(mg.darkMetalGeo, darkMetal);
+    g.add(chassisAndWheels);
 
-    for (const wz of [-1.8, -len + 1.8]) {
-      for (const wx of [-TRAIN_W * 0.42, TRAIN_W * 0.42]) {
-        const wh = new THREE.Mesh(wheelGeo, darkMetal);
-        wh.position.set(wx, 0.32, wz);
-        g.add(wh);
-      }
-    }
-
-    const acCount = Math.max(2, Math.floor(len / 5));
-    for (let i = 0; i < acCount; i++) {
-      const ac = new THREE.Mesh(unitBoxGeo, pm.roof);
-      ac.scale.set(1.5, 0.24, 2.2);
-      ac.position.set(0, TRAIN_H + 0.08, -2.5 - i * (len - 4.5) / acCount);
-      g.add(ac);
-    }
+    const acMesh = new THREE.Mesh(mg.acGeo, pm.roof);
+    g.add(acMesh);
 
     const stripe = new THREE.Mesh(unitBoxGeo, pm.stripe);
     stripe.scale.set(TRAIN_W + 0.04, 0.4, 0.08);
@@ -532,27 +587,34 @@ export function createAssetFactories(tex) {
     g.add(led);
 
     const hlMat = type === 'train_moving' ? hlMovingMat : hlNormalMat;
+    const hls = new THREE.Mesh(mg.hlGeoMerged, hlMat);
+    g.add(hls);
+
     const beacons = [];
-    for (const lx of [-0.88, 0.88]) {
-      const hl = new THREE.Mesh(hlGeo, hlMat);
-      hl.position.set(lx, 0.72, 0.05);
-      g.add(hl);
-      if (type === 'train_moving') {
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: 0xfde047, transparent: true, opacity: 0.75, depthWrite: false }));
+    if (type === 'train_moving') {
+      for (const lx of [-0.88, 0.88]) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: 0xfde047, transparent: true, opacity: 0.78, depthWrite: false }));
         sp.position.set(lx, 0.72, 0.24);
-        sp.scale.set(2.2, 2.2, 1);
+        sp.scale.set(2.3, 2.3, 1);
         g.add(sp);
         beacons.push(sp);
       }
-    }
-    if (type === 'train_moving') {
       const cone = new THREE.Mesh(
         coneGeo,
-        new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false })
       );
       cone.position.set(0, 0.75, 5.1);
       g.add(cone);
       beacons.push(cone);
+      // Faixa de alerta no trilho à frente do trem expresso
+      const railWarn = new THREE.Mesh(
+        new THREE.PlaneGeometry(TRAIN_W * 0.92, 10),
+        new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.22, depthWrite: false })
+      );
+      railWarn.rotation.x = -Math.PI * 0.5;
+      railWarn.position.set(0, 0.04, 5.2);
+      g.add(railWarn);
+      beacons.push(railWarn);
     }
 
     if (type === 'train_ramp') {
