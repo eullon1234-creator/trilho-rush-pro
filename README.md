@@ -1,26 +1,26 @@
-# Trilho Rush Pro — WebGL 3D (v2.7)
+# Trilho Rush Pro — WebGL 3D (v3.0)
 
 Endless runner 3D no estilo Subway Surfers feito com **Three.js (WebGL)**, focado em celular (**100% gestos de arrastar na tela** + duplo toque para Prancha, e teclado no PC) e empacotado em um único [`index.html`](index.html) offline (sem CDN externa).
 
 ## Jogar agora
-- **GitHub Pages:** [https://eullon1234-creator.github.io/trilho-rush-pro/](https://eullon1234-creator.github.io/trilho-rush-pro/)
+- **GitHub Pages:** [https://eullon1234-creator.github.io/trilho-rush-pro/?v=3.0](https://eullon1234-creator.github.io/trilho-rush-pro/?v=3.0)
 
 ## Controles
 - **Celular / Touch:** arraste **← → ↑ ↓** na tela (**1 faixa por gesto**, nunca pula duas!) • **2× toque** = Prancha
 - **Desktop / Teclado:** `← → ↑ ↓` ou `WASD` • `Espaço` = Pular • `E` / `Shift` = Prancha • `P` / `Esc` = Pausar • `M` = Som
 
-## Recursos (v2.7)
-- Heroína 3D articulada (regata *"Fé, hoje e sempre."* curvada no tronco, cabelo contínuo animado em 3 segmentos, sombra de contato no chão e anel de invulnerabilidade/imã)
-- Guarda 3D com lanterna e cachorrinho perseguidor
-- Trens 3D otimizados (geometrias mescladas + pool), rampas amarelas, trens expressos com **chevron aéreo de alerta** e faixa laranja pulsante no trilho
-- Cenário vivo com **fios catenários**, muros grafitados, prédios com janelas luminosas e ciclo **Dia → Pôr do sol → Noite Neon** (lâmpadas ficam ciano neon!)
-- **Power-ups:** Imã (com aura 3D), Super Tênis, Jetpack, 2x e Prancha + bônus **`RASPÃO!`**, **combo de moedas** e **celebração de Novo Recorde**
-- **Missões ativas** (3 simultâneas com recompensa em moedas), **Segunda Chance / Revive** (`50 ●`, 1× por corrida) e **Loja com 6 Pranchas** (*Ciano Neon, Verde Brasil, Chama Turbo, Roxa Galaxy, Ouro Real, Gelo Ártico*)
-- **Opções na Pausa:** **Reduzir tremor** e **Gráficos (`Auto / Alto / Leve`)**
-- **Áudio procedural** com compressor master, passos sincronizados, batida adaptativa à velocidade, som de aterrissagem e aviso de fim de poder
-- **Performance mobile:** `InstancedMesh` para moedas, partículas e cenário, *distance shadow culling*, `THREE.Timer`, CCD contínuo em Z e recuperação de perda de contexto WebGL (`641 → 249` draw calls no celular)
+## Recursos (v3.0)
+- **3 Visuais desbloqueáveis** (*Luna Clássica*, *Bia Cyber*, *Kai Solar*) + **heroína refinada** com cabelo fosco sedoso, mochila urbana, tiara e animação fluida
+- **Loja & Extra com 4 abas:** **Pranchas** (6 skins), **Visual** (personagens), **Melhorar** (upgrades Nv.0→Nv.5 para Imã, Super Tênis, Jetpack e Pontos 2x!) e **Metas** (8 conquistas com recompensas e chuva de confetes!)
+- **Recompensa Diária** na tela inicial (`+50` até `+150` moedas por sequência de dias)
+- **Novos obstáculos e padrões:** **Barreira Móvel** deslizante entre trilhos, **Corrente de Tetos em Zig-Zag** com arcos de moedas, e **Caixa Surpresa (`?`)** com prêmios aleatórios
+- **Cenário urbano vivo:** **outdoors neon** nas fachadas, **viaduto/túnel metálico** periódico com efeito sonoro, **partículas flutuantes** (poeira dourada de dia / vaga-lumes neon à noite), horizonte dourado aberto e ciclo **Dia → Pôr do sol → Noite Neon**
+- **Moedas com estrela gravada**, rastro luminoso de prancha/super tênis, onda de impacto no pouso rápido, **confetes** em recordes/missões/conquistas e **contagem animada** no Game Over
+- **Missões ativas** (3 simultâneas), **Segunda Chance / Revive** (`50 ●`, 1× por corrida) e **opções na pausa** (Reduzir tremor e Gráficos `Auto / Alto / Leve`)
+- **Performance mobile:** `InstancedMesh` para moedas, partículas, outdoors, nuvens, prédios e cenário, *distance shadow culling*, `THREE.Timer`, CCD contínuo em Z e recuperação de perda de contexto WebGL (`257` draw calls mobile / `235` desktop, `0` erros, `0` requisições externas)
 
 ## Desenvolvimento & Deploy
 - Código fonte modular em `src/` (`main.js`, `world.js`, `characters.js`, `textures.js`, `audio.js`, `assets.js`), empacotado no `index.html` offline.
 - Regras e skills de desenvolvimento de jogos em `AGENTS.md` e `.agents/skills/`.
 - Deploy estático pronto para **GitHub Pages** e **Vercel** (`vercel.json` com `must-revalidate`).
+

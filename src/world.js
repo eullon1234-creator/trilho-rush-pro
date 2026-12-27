@@ -70,16 +70,17 @@ export function createEnvironment(scene, tex) {
   sunHalo.scale.set(95, 95, 1);
   group.add(sunHalo);
 
-  // Montanhas estilizadas no horizonte (1 InstancedMesh em vez de 7 meshes!)
-  const mtnMat = new THREE.MeshBasicMaterial({ color: 0x3b82b6, fog: true });
-  const mtnInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 8), mtnMat, 7);
-  for (let i = 0; i < 7; i++) {
-    const k = i - 3;
-    const h = 38 + Math.abs(Math.sin(k * 1.6)) * 48;
-    const r = 42 + Math.abs(k) * 6;
-    dummy.position.set(k * 58, h * 0.42 - 6, -235);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(r * 1.2, h, r * 0.6);
+  // Montanhas estilizadas no horizonte (flanqueiam a pista sem bloquear o ponto de fuga!)
+  const mtnMat = new THREE.MeshBasicMaterial({ color: 0x5c94c4, fog: true });
+  const mtnPos = [-180, -118, -66, 66, 118, 178, 232];
+  const mtnInst = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 9), mtnMat, mtnPos.length);
+  for (let i = 0; i < mtnPos.length; i++) {
+    const mx = mtnPos[i];
+    const h = 34 + Math.abs(Math.sin(i * 1.9 + 0.6)) * 46;
+    const r = 44 + (i % 3) * 12;
+    dummy.position.set(mx, h * 0.36 - 8, -238);
+    dummy.rotation.set(0, i * 0.5, 0);
+    dummy.scale.set(r * 1.25, h, r * 0.55);
     dummy.updateMatrix();
     mtnInst.setMatrixAt(i, dummy.matrix);
   }
@@ -269,6 +270,69 @@ export function createEnvironment(scene, tex) {
   const leafInst = new THREE.InstancedMesh(new THREE.ConeGeometry(0.6, 2.4, 5), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.7 }), Math.max(1, leafList.length));
   leafInst.count = leafList.length; leafInst.frustumCulled = false; group.add(leafInst);
 
+  // Outdoors urbanos luminosos fixados nas fachadas (3 InstancedMeshes → visual de metrópole viva!)
+  const bbGeo = new THREE.PlaneGeometry(5.8, 2.9);
+  const bbMats = tex.billboards.map(bt => new THREE.MeshBasicMaterial({ map: bt, fog: true }));
+  const bbLists = bbMats.map(() => []);
+  let bbCount = 0;
+  for (let i = 0; i < bInsts.length; i++) {
+    for (const bItem of bInsts[i].list) {
+      if (bItem.h > 13 && bbCount % 3 === 0) {
+        const side = bItem.x > 0 ? 1 : -1;
+        const idx = bbCount % bbMats.length;
+        bbLists[idx].push({
+          b: bItem,
+          ox: -side * (bItem.w * 0.5 + 0.14),
+          y: Math.min(bItem.h - 2.6, 9.4 + (bbCount % 2) * 2.4),
+          ry: side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5,
+        });
+      }
+      bbCount++;
+    }
+  }
+  const bbInsts = bbLists.map((list, idx) => {
+    const inst = new THREE.InstancedMesh(bbGeo, bbMats[idx], Math.max(1, list.length));
+    inst.count = list.length;
+    inst.frustumCulled = false;
+    group.add(inst);
+    return { inst, list };
+  });
+
+  // Partículas atmosféricas flutuantes (poeira dourada de dia / vaga-lumes neon à noite!)
+  const moteMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.55, depthWrite: false });
+  const moteData = [];
+  const moteInst = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.08, 0), moteMat, 26);
+  moteInst.frustumCulled = false;
+  for (let i = 0; i < 26; i++) {
+    moteData.push({
+      x: (Math.random() - 0.5) * 14,
+      y: 1.2 + Math.random() * 7.2,
+      z: -Math.random() * 95,
+      ph: Math.random() * Math.PI * 2,
+      s: 0.65 + Math.random() * 1.15,
+    });
+  }
+  group.add(moteInst);
+
+  // Viaduto / túnel metálico aéreo periódico para variar o ritmo visual da corrida!
+  const tunnelGroup = new THREE.Group();
+  const tunMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.4 });
+  const tunDeck = new THREE.Mesh(new THREE.BoxGeometry(WALL_X * 2 + 2.4, 1.4, 24), tunMat);
+  tunDeck.position.set(0, 10.6, 0);
+  tunnelGroup.add(tunDeck);
+  const tunStripMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  for (const lx of [-LANE_W, 0, LANE_W]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 22), tunStripMat);
+    strip.position.set(lx, 9.85, 0);
+    tunnelGroup.add(strip);
+  }
+  const tunTrimMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const tunTrimF = new THREE.Mesh(new THREE.BoxGeometry(WALL_X * 2 + 2.5, 0.24, 0.26), tunTrimMat);
+  tunTrimF.position.set(0, 9.95, 12.05);
+  tunnelGroup.add(tunTrimF);
+  tunnelGroup.position.set(0, 0, -145);
+  group.add(tunnelGroup);
+
   function syncMatrices(speedRatio) {
     // Muros
     for (let i = 0; i < wallData.length; i++) {
@@ -371,6 +435,31 @@ export function createEnvironment(scene, tex) {
     }
     leafInst.instanceMatrix.needsUpdate = true;
 
+    // Outdoors
+    for (let bi = 0; bi < bbInsts.length; bi++) {
+      const { inst, list } = bbInsts[bi];
+      for (let i = 0; i < list.length; i++) {
+        const bb = list[i];
+        dummy.position.set(bb.b.x + bb.ox, bb.y, bb.b.z);
+        dummy.rotation.set(0, bb.ry, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Partículas atmosféricas flutuantes
+    for (let i = 0; i < moteData.length; i++) {
+      const mt = moteData[i];
+      dummy.position.set(mt.x + Math.sin(mt.ph) * 0.45, mt.y + Math.cos(mt.ph * 0.8) * 0.28, mt.z);
+      dummy.rotation.set(mt.ph, mt.ph * 0.7, 0);
+      dummy.scale.setScalar(mt.s);
+      dummy.updateMatrix();
+      moteInst.setMatrixAt(i, dummy.matrix);
+    }
+    moteInst.instanceMatrix.needsUpdate = true;
+
     // Linhas de velocidade
     if (streakMat.opacity > 0.01 || speedRatio > 0.35) {
       for (let i = 0; i < streakData.length; i++) {
@@ -387,7 +476,8 @@ export function createEnvironment(scene, tex) {
   syncMatrices(0);
 
   return {
-    sun, sunHalo, mtnMat, bMats, trackMat, streakMat, lampMat, laneWarns, laneWarnMats,
+    sun, sunHalo, mtnMat, bMats, trackMat, streakMat, lampMat, moteMat, tunStripMat, tunTrimMat,
+    tunnelGroup, laneWarns, laneWarnMats,
     scroll(dz, dt, speedRatio = 0) {
       tex.track.offset.y -= dz * 0.066;
 
@@ -407,6 +497,14 @@ export function createEnvironment(scene, tex) {
         cloudData[i].x += cloudData[i].speed * dt;
         if (cloudData[i].x > 110) cloudData[i].x = -110;
       }
+      for (let i = 0; i < moteData.length; i++) {
+        const mt = moteData[i];
+        mt.z += dz * 0.85;
+        mt.ph += dt * 1.9;
+        if (mt.z > 12) { mt.z -= 105; mt.x = (Math.random() - 0.5) * 14; }
+      }
+      tunnelGroup.position.z += dz;
+      if (tunnelGroup.position.z > 42) tunnelGroup.position.z = -210;
 
       const targetOp = Math.max(0, (speedRatio - 0.35) * 0.58);
       streakMat.opacity += (targetOp - streakMat.opacity) * Math.min(1, dt * 5);
@@ -444,11 +542,16 @@ export function createAssetFactories(tex) {
   const hlMovingMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
   const rampMat = new THREE.MeshStandardMaterial({ map: tex.ramp, roughness: 0.65 });
   const lowBarMat = new THREE.MeshStandardMaterial({ map: tex.lowBar, roughness: 0.55 });
+  const moveBarMat = new THREE.MeshStandardMaterial({ map: tex.moveBar, roughness: 0.45, emissive: 0x9a3412, emissiveIntensity: 0.22 });
   const highBarMat = new THREE.MeshStandardMaterial({ map: tex.highBar, roughness: 0.45, emissive: 0x0369a1, emissiveIntensity: 0.24 });
+  const mysteryMat = new THREE.MeshStandardMaterial({ map: tex.mysteryBox, roughness: 0.3, metalness: 0.25, emissive: 0x7e22ce, emissiveIntensity: 0.35 });
   const warnGroundMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.36, depthWrite: false });
   const warnHighGroundMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32, depthWrite: false });
+  const warnMoveGroundMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.34, depthWrite: false });
   const bulbYellowMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-  const coinMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.82, roughness: 0.22, emissive: 0xca8a04, emissiveIntensity: 0.28 });
+  const coinEdgeMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.85, roughness: 0.22, emissive: 0xa16207, emissiveIntensity: 0.25 });
+  const coinFaceMat = new THREE.MeshStandardMaterial({ map: tex.coinFace, metalness: 0.72, roughness: 0.2, emissive: 0xfacc15, emissiveIntensity: 0.2 });
+  const coinMat = [coinEdgeMat, coinFaceMat, coinFaceMat];
 
   const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
   const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 10);
@@ -472,7 +575,7 @@ export function createAssetFactories(tex) {
   const highSignGeo = new THREE.BoxGeometry(2.74, 1.35, 0.28);
   const highStripeGeo = new THREE.BoxGeometry(2.78, 0.12, 0.31);
 
-  const coinGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.12, 14);
+  const coinGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.08, 16);
   coinGeo.rotateZ(Math.PI * 0.5);
 
   const puHaloGeo = new THREE.TorusGeometry(0.68, 0.06, 8, 20);
@@ -483,6 +586,7 @@ export function createAssetFactories(tex) {
   const puJetGeo = new THREE.CylinderGeometry(0.14, 0.15, 0.72, 8);
   const puStarGeo = new THREE.OctahedronGeometry(0.45, 0);
   const puBoardGeo = new THREE.BoxGeometry(0.45, 0.12, 0.95);
+  const puBoxGeo = new THREE.BoxGeometry(0.72, 0.72, 0.72);
 
   const glowMats = {
     red: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.35 }),
@@ -500,11 +604,12 @@ export function createAssetFactories(tex) {
     jetpack: new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.72 }),
     double: new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.72 }),
     board: new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.72 }),
+    mystery: new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.8 }),
   };
 
   const trainPool = [];
-  const barrierPool = { barrier_low: [], barrier_high: [] };
-  const powerupPool = { magnet: [], sneakers: [], jetpack: [], double: [], board: [] };
+  const barrierPool = { barrier_low: [], barrier_high: [], barrier_moving: [] };
+  const powerupPool = { magnet: [], sneakers: [], jetpack: [], double: [], board: [], mystery: [] };
 
   // Mescla múltiplas geometrias não-indexadas (pos/normal/uv) sem dependências extras
   function mergeGeos(list) {
@@ -719,6 +824,20 @@ export function createAssetFactories(tex) {
       casters.push(board);
       const bulbs = new THREE.Mesh(lowBulbsGeo, bulbYellowMat);
       g.add(bulbs);
+    } else if (type === 'barrier_moving') {
+      const warn = new THREE.Mesh(warnPadGeo, warnMoveGroundMat);
+      warn.position.set(0, 0.03, 0.15);
+      warn.scale.set(1.05, 1, 1);
+      g.add(warn);
+      const legs = new THREE.Mesh(lowLegsGeo, darkMetal);
+      g.add(legs);
+      const board = new THREE.Mesh(lowBoardGeo, moveBarMat);
+      board.position.set(0, 1.0, 0);
+      board.castShadow = true;
+      g.add(board);
+      casters.push(board);
+      const bulbs = new THREE.Mesh(lowBulbsGeo, glowMats.orange);
+      g.add(bulbs);
     } else {
       const warn = new THREE.Mesh(warnPadGeo, warnHighGroundMat);
       warn.position.set(0, 0.03, 0.2);
@@ -770,6 +889,10 @@ export function createAssetFactories(tex) {
     } else if (kind === 'double') {
       const star = new THREE.Mesh(puStarGeo, glowMats.yellow);
       g.add(star);
+    } else if (kind === 'mystery') {
+      const bx = new THREE.Mesh(puBoxGeo, mysteryMat);
+      bx.rotation.set(0.25, 0.45, 0.15);
+      g.add(bx);
     } else {
       const brd = new THREE.Mesh(puBoardGeo, glowMats.cyan);
       brd.rotation.x = 0.4;

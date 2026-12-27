@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ASSETS } from './assets.js';
 import { createTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
-import { buildHeroine, buildGuard, buildDog, BOARD_SKINS } from './characters.js';
+import { buildHeroine, buildGuard, buildDog, BOARD_SKINS, CHARACTER_SKINS } from './characters.js';
 import { createSkyDome, createEnvironment, createAssetFactories, LANE_W, TRAIN_W, TRAIN_H, RAMP_LEN } from './world.js';
 
 // ================== UI & SAVE ==================
@@ -15,8 +15,9 @@ const ui = {
   powerupBar: $('powerupBar'),
   toast: $('toast'), toastText: $('toastText'),
   startOverlay: $('startOverlay'), pauseOverlay: $('pauseOverlay'), gameOverOverlay: $('gameOverOverlay'),
-  shopOverlay: $('shopOverlay'), shopGrid: $('shopGrid'), shopCoins: $('shopCoins'),
-  missionsPanel: $('missionsPanel'), endMissions: $('endMissions'),
+  shopOverlay: $('shopOverlay'), shopGrid: $('shopGrid'), shopCoins: $('shopCoins'), shopTabs: $('shopTabs'),
+  missionsPanel: $('missionsPanel'), endMissions: $('endMissions'), missionsSection: $('missionsSection'),
+  dailyBtn: $('dailyBtn'),
   bankCoins: $('bankCoins'), bestStart: $('bestStart'), portraitChip: $('portraitChip'),
   playBtn: $('playBtn'), openShopBtn: $('openShopBtn'), closeShopBtn: $('closeShopBtn'),
   resumeBtn: $('resumeBtn'), restartPauseBtn: $('restartPauseBtn'), menuBtn: $('menuBtn'),
@@ -43,13 +44,44 @@ const MISSION_POOL = [
   { type: 'raspao', target: 5, reward: 120, label: 'Faça 5 RASPÕES!' },
   { type: 'powerup', target: 4, reward: 110, label: 'Pegue 4 power-ups' },
 ];
+const UPGRADE_DEFS = [
+  { key: 'magnet',   name: 'Imã Turbo',   icon: '🧲', base: 11, color: '#fb7185' },
+  { key: 'sneakers', name: 'Super Tênis', icon: '👟', base: 11, color: '#4ade80' },
+  { key: 'jetpack',  name: 'Jetpack',     icon: '🚀', base: 7.5, color: '#fb923c' },
+  { key: 'double',   name: 'Pontos 2x',   icon: '⭐', base: 13, color: '#fde047' },
+];
+const UPGRADE_COSTS = [80, 160, 280, 420, 600];
+const ACHIEVEMENTS = [
+  { id: 'first_run', icon: '🏃', label: 'Primeira Corrida', desc: 'Inicie 1 corrida', reward: 40, check: (s) => (s.totalRuns || 0) >= 1 },
+  { id: 'dist_500',  icon: '🛤️', label: 'Explorador',       desc: 'Corra 500 m numa vez', reward: 80, check: (_, r) => r.dist >= 500 },
+  { id: 'dist_1500', icon: '🌆', label: 'Maratonista Neon', desc: 'Corra 1.500 m numa vez', reward: 160, check: (_, r) => r.dist >= 1500 },
+  { id: 'coins_100', icon: '🪙', label: 'Caçador de Ouro',  desc: '100 moedas numa corrida', reward: 120, check: (_, r) => r.coins >= 100 },
+  { id: 'raspao_10', icon: '⚡', label: 'Rei do Raspão',    desc: '10 RASPÕES! no total', reward: 150, check: (s) => ((s.stats && s.stats.raspao) || 0) >= 10 },
+  { id: 'board_2',   icon: '🛹', label: 'Colecionador',     desc: 'Tenha 2 pranchas', reward: 90, check: (s) => (s.ownedBoards || []).length >= 2 },
+  { id: 'upg_1',     icon: '🔧', label: 'Turbinado',        desc: 'Compre 1 melhoria', reward: 100, check: (s) => Object.values(s.upgrades || {}).some(v => v > 0) },
+  { id: 'score_3k',  icon: '🏆', label: 'Lenda dos Trilhos', desc: 'Faça 3.000 pontos', reward: 200, check: (s, r) => Math.max(s.best || 0, r.score) >= 3000 },
+];
 let save = {
   best: 0, coins: 0, ownedBoards: ['neon'], activeBoard: 'neon',
+  ownedChars: ['luna'], activeChar: 'luna',
+  upgrades: { magnet: 0, sneakers: 0, jetpack: 0, double: 0 },
+  achievements: [], stats: { raspao: 0, mystery: 0 },
+  lastDaily: '', dailyStreak: 0,
   reduceShake: false, graphics: 'auto', missions: null, totalRuns: 0, missionSeq: 0,
 };
 try {
   const raw = localStorage.getItem(STORE_KEY);
-  if (raw) save = { ...save, ...JSON.parse(raw) };
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    save = {
+      ...save,
+      ...parsed,
+      upgrades: { ...save.upgrades, ...(parsed.upgrades || {}) },
+      stats: { ...save.stats, ...(parsed.stats || {}) },
+      ownedChars: Array.isArray(parsed.ownedChars) && parsed.ownedChars.length ? parsed.ownedChars : ['luna'],
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+    };
+  }
 } catch (_) {}
 function pickMission(avoidTypes) {
   const candidates = MISSION_POOL.filter(m => !avoidTypes.includes(m.type));
@@ -69,6 +101,23 @@ function ensureMissions() {
 }
 ensureMissions();
 function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(save)); } catch (_) {} }
+function powDur(key) {
+  const def = UPGRADE_DEFS.find(u => u.key === key);
+  const lv = Math.min(5, Math.max(0, (save.upgrades && save.upgrades[key]) || 0));
+  return (def ? def.base : 10) + lv * 2;
+}
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function canClaimDaily() { return save.lastDaily !== todayKey(); }
+function dailyRewardAmount() { return Math.min(150, 50 + ((save.dailyStreak || 0) % 5) * 25); }
+function updateDailyBtn() {
+  if (!ui.dailyBtn) return;
+  const avail = canClaimDaily();
+  ui.dailyBtn.classList.toggle('hidden', !avail);
+  if (avail) ui.dailyBtn.textContent = `🎁 Diário +${dailyRewardAmount()}`;
+}
 
 const sfx = new SoundEngine();
 
@@ -106,16 +155,16 @@ function applyGraphics() {
 applyGraphics();
 
 const scene = new THREE.Scene();
-const fog = new THREE.FogExp2(0x8fd8ff, 0.0066);
+const fog = new THREE.FogExp2(0x8fd8ff, 0.0064);
 scene.fog = fog;
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.4, 340);
 
 // Iluminação vibrante com sombras suaves e frustum otimizado para nitidez mobile
-const hemi = new THREE.HemisphereLight(0xdff6ff, 0x64748b, 1.08);
+const hemi = new THREE.HemisphereLight(0xdff6ff, 0x64748b, 1.12);
 scene.add(hemi);
 
-const sunLight = new THREE.DirectionalLight(0xfff6dc, 1.85);
+const sunLight = new THREE.DirectionalLight(0xfff6dc, 1.88);
 sunLight.position.set(14, 26, 12);
 sunLight.target.position.set(0, 0, -14);
 scene.add(sunLight.target);
@@ -130,7 +179,7 @@ sunLight.shadow.camera.bottom = -14;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.52);
+const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.56);
 rimLight.position.set(-14, 10, -24);
 scene.add(rimLight);
 
@@ -153,7 +202,12 @@ function applyBoardSkin() {
   const skin = BOARD_SKINS.find(s => s.id === save.activeBoard) || BOARD_SKINS[0];
   heroine.setBoardSkin(skin);
 }
+function applyCharacterSkin() {
+  const skin = CHARACTER_SKINS.find(s => s.id === save.activeChar) || CHARACTER_SKINS[0];
+  heroine.setCharacterSkin(skin);
+}
 applyBoardSkin();
+applyCharacterSkin();
 
 // Onda de choque 3D ao quebrar prancha
 const shockRing = new THREE.Mesh(
@@ -204,6 +258,30 @@ function burst(x, y, z, color, count = 10, spread = 6, sizeScale = 1.0) {
     pt.life = 0;
     pt.max = 0.28 + Math.random() * 0.3;
     pInst.setColorAt(pCursor === 0 ? MAX_PARTICLES - 1 : pCursor - 1, pColor);
+  }
+  if (pInst.instanceColor) pInst.instanceColor.needsUpdate = true;
+}
+
+const CONFETTI_COLORS = [0xfde047, 0x38bdf8, 0xf472b6, 0x4ade80, 0xfb923c, 0xc084fc];
+function confetti(x, y, z, count = 28) {
+  for (let i = 0; i < count; i++) {
+    const pt = pPool[pCursor];
+    const idx = pCursor;
+    pCursor = (pCursor + 1) % MAX_PARTICLES;
+    const a = Math.random() * Math.PI * 2;
+    const sp = 2.5 + Math.random() * 6.5;
+    pt.active = true;
+    pt.x = x; pt.y = y; pt.z = z;
+    pt.vx = Math.cos(a) * sp;
+    pt.vy = 4.2 + Math.random() * 7.0;
+    pt.vz = Math.sin(a) * sp * 0.6;
+    pt.rx = Math.random() * Math.PI;
+    pt.ry = Math.random() * Math.PI;
+    pt.s = 0.75 + Math.random() * 0.85;
+    pt.life = 0;
+    pt.max = 0.55 + Math.random() * 0.45;
+    pColor.setHex(CONFETTI_COLORS[i % CONFETTI_COLORS.length]);
+    pInst.setColorAt(idx, pColor);
   }
   if (pInst.instanceColor) pInst.instanceColor.needsUpdate = true;
 }
@@ -284,6 +362,28 @@ let gameOverTimer = null;
 let revivedThisRun = false, coinsBankedForRun = 0, lastDistMission = 0;
 let lastStrideSign = 1, lastWarnSec = -1;
 
+let shopTab = 'boards';
+let lastZoneIdx = 0;
+let countUpRaf = null;
+let tunnelPlayed = false;
+
+function checkAchievements() {
+  const runSnap = { dist: Math.floor(distance), coins: runCoins, score: Math.floor(score) };
+  let unlocked = false;
+  for (const a of ACHIEVEMENTS) {
+    if (save.achievements.includes(a.id)) continue;
+    if (a.check(save, runSnap)) {
+      save.achievements.push(a.id);
+      save.coins += a.reward;
+      unlocked = true;
+      sfx.achievement();
+      confetti(state.x, state.y + 1.5, -0.5, 28);
+      showToast(`🏅 ${a.label} +${a.reward}!`, '#fde047');
+    }
+  }
+  if (unlocked && mode !== 'playing') persist();
+}
+
 function recordMission(type, delta) {
   if (!save.missions || delta <= 0) return;
   let changed = false;
@@ -295,7 +395,7 @@ function recordMission(type, delta) {
     if (m.progress >= m.target) {
       save.coins += m.reward;
       sfx.mission();
-      burst(state.x, state.y + 1.35, -0.4, 0x4ade80, 18, 7.2, 0.9);
+      confetti(state.x, state.y + 1.35, -0.4, 22);
       showToast(`🎯 +${m.reward} MOEDAS!`, '#4ade80');
       const otherTypes = save.missions.filter((_, idx) => idx !== i).map(x => x.type);
       save.missions[i] = pickMission(otherTypes);
@@ -333,6 +433,11 @@ window.__TRILHO__ = {
   get revived() { return revivedThisRun; },
   get reduceShake() { return !!save.reduceShake; },
   get graphics() { return save.graphics || 'auto'; },
+  get activeChar() { return save.activeChar || 'luna'; },
+  get activeBoard() { return save.activeBoard || 'neon'; },
+  get shopTab() { return shopTab; },
+  get upgrades() { return { ...(save.upgrades || {}) }; },
+  get achievements() { return (save.achievements || []).slice(); },
   get missions() { return (save.missions || []).map(m => ({ label: m.label, progress: m.progress, target: m.target })); },
   get rendererInfo() {
     return {
@@ -352,7 +457,7 @@ const state = {
   board: 0, magnet: 0, sneakers: 0, jetpack: 0, doublePts: 0,
 };
 
-// ================== MOEDAS VIA INSTANCEDMESH (1 DRAW CALL, ZERO GC) ==================
+// ================== MOEDAS VIA INSTANCEDMESH (ZERO GC) ==================
 const MAX_COINS = 140;
 const coinInst = new THREE.InstancedMesh(factory.coinGeo, factory.coinMat, MAX_COINS);
 coinInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -361,19 +466,21 @@ coinInst.count = 0;
 scene.add(coinInst);
 const cDummy = new THREE.Object3D();
 
-let obstacles = []; // { type, lane, z, len, mesh, speed, horned, hit, closeCalled }
+let obstacles = []; // { type, lane, z, len, mesh, speed, horned, hit, closeCalled, movePhase, moveBase, curX }
 let coins = [];     // { x, y, z, rotY, phase, magneted }
 let powerups = [];  // { kind, lane, y, z, mesh, phase }
 
 function syncCoinsMesh() {
-  const n = Math.min(coins.length, MAX_COINS);
-  for (let i = 0; i < n; i++) {
+  let n = 0;
+  for (let i = 0; i < coins.length && n < MAX_COINS; i++) {
     const c = coins[i];
+    // Não renderiza moedas muito atrás da heroína para evitar discos gigantes na lente da câmera!
+    if (c.z > 2.2) continue;
     cDummy.position.set(c.x, c.y + Math.sin(c.phase) * 0.14, c.z);
     cDummy.rotation.set(0, c.rotY, 0);
     cDummy.scale.set(1, 1, 1);
     cDummy.updateMatrix();
-    coinInst.setMatrixAt(i, cDummy.matrix);
+    coinInst.setMatrixAt(n++, cDummy.matrix);
   }
   coinInst.count = n;
   coinInst.instanceMatrix.needsUpdate = true;
@@ -437,9 +544,9 @@ function addCoinLine(lane, zStart, count, spacing = 2.6, y = 0.95, arc = 0) {
 }
 
 function maybePowerup(lane, z, y = 1.25) {
-  if (Math.random() > 0.28) return;
+  if (Math.random() > 0.32) return;
   const r = Math.random();
-  const kind = r < 0.26 ? 'magnet' : r < 0.52 ? 'sneakers' : r < 0.72 ? 'double' : r < 0.9 ? 'jetpack' : 'board';
+  const kind = r < 0.22 ? 'magnet' : r < 0.44 ? 'sneakers' : r < 0.62 ? 'double' : r < 0.78 ? 'jetpack' : r < 0.9 ? 'board' : 'mystery';
   const mesh = factory.makePowerup(kind);
   mesh.position.set(lane * LANE_W, y, z);
   scene.add(mesh);
@@ -450,19 +557,24 @@ function addTrain(type, lane, zFront, len, pal, speedExtra = 0) {
   const mesh = factory.makeTrain(type, len, pal);
   mesh.position.set(lane * LANE_W, 0, zFront);
   scene.add(mesh);
-  obstacles.push({ type, lane, z: zFront, len, mesh, speed: speedExtra, horned: false, hit: false, closeCalled: false });
+  obstacles.push({ type, lane, z: zFront, len, mesh, speed: speedExtra, horned: false, hit: false, closeCalled: false, curX: lane * LANE_W });
 }
 
 function addBarrier(type, lane, z) {
   const mesh = factory.makeBarrier(type);
-  mesh.position.set(lane * LANE_W, 0, z);
+  const bx = lane * LANE_W;
+  mesh.position.set(bx, 0, z);
   scene.add(mesh);
-  obstacles.push({ type, lane, z, len: 0.9, mesh, speed: 0, hit: false, closeCalled: false });
+  obstacles.push({
+    type, lane, z, len: 0.9, mesh, speed: 0, hit: false, closeCalled: false,
+    moveBase: bx, curX: bx, movePhase: Math.random() * Math.PI * 2,
+  });
 }
 
 function pickPattern() {
-  let p = Math.floor(Math.random() * 7);
-  if (p === lastPat) p = (p + 1 + Math.floor(Math.random() * 6)) % 7;
+  const count = distance > 80 ? 9 : 8;
+  let p = Math.floor(Math.random() * count);
+  if (p === lastPat) p = (p + 1 + Math.floor(Math.random() * (count - 1))) % count;
   lastPat = p;
   return p;
 }
@@ -536,6 +648,28 @@ function spawnWave(zBase) {
     }
     return 35;
   }
+  if (pat === 7) {
+    // Barreira móvel deslizando entre trilhos + rampa lateral opcional
+    addBarrier('barrier_moving', 0, zBase - 8);
+    addCoinLine(0, zBase - 5, 4, 2.2, 0.95, 2.2);
+    const rSide = Math.random() > 0.5 ? 1 : -1;
+    addTrain('train_ramp', rSide, zBase - RAMP_LEN - 10, 14, rp());
+    addCoinLine(rSide, zBase - RAMP_LEN - 11, 5, 2.4, TRAIN_H + 1.0);
+    maybePowerup(-rSide, zBase - 16, 1.25);
+    return 36;
+  }
+  if (pat === 8) {
+    // Corrente de tetos em zig-zag com arcos de moedas guiando cada salto!
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    addTrain('train_ramp', -dir, zBase - RAMP_LEN, 14, rp());
+    addTrain('train', 0, zBase - RAMP_LEN - 15, 14, rp());
+    addTrain('train', dir, zBase - RAMP_LEN - 30, 14, rp());
+    addCoinLine(-dir, zBase - RAMP_LEN - 1, 5, 2.4, TRAIN_H + 1.0);
+    addCoinLine(0, zBase - RAMP_LEN - 16, 5, 2.4, TRAIN_H + 1.0, 1.1);
+    addCoinLine(dir, zBase - RAMP_LEN - 31, 5, 2.4, TRAIN_H + 1.0, 1.1);
+    maybePowerup(dir, zBase - RAMP_LEN - 36, TRAIN_H + 1.35);
+    return 52;
+  }
   const free = lanes[Math.floor(Math.random() * 3)];
   addCoinLine(free, zBase, 8, 2.5, 0.95);
   for (const l of lanes) if (l !== free) {
@@ -552,46 +686,151 @@ function spawnJetpackCoins(zStart) {
   for (let i = 0; i < 3; i++) addCoinLine(i - 1, zStart - i * 15, 6, 2.3, 6.8);
 }
 
-// ================== LOJA DE PRANCHAS ==================
+// ================== LOJA COM ABAS (PRANCHAS | VISUAL | MELHORIAS | CONQUISTAS) ==================
 function renderShop() {
   ui.shopCoins.textContent = save.coins.toLocaleString('pt-BR');
-  ui.shopGrid.innerHTML = BOARD_SKINS.map(s => {
-    const owned = save.ownedBoards.includes(s.id);
-    const active = save.activeBoard === s.id;
-    const hex = '#' + s.deck.toString(16).padStart(6, '0');
-    const hex2 = '#' + s.trim.toString(16).padStart(6, '0');
-    const badgeStyle = active
-      ? 'background:#10b981;color:#fff;'
-      : owned
-        ? 'background:#0ea5e9;color:#fff;'
-        : save.coins >= s.price ? 'background:#fbbf24;color:#0f172a;' : 'background:rgba(255,255,255,0.16);color:rgba(255,255,255,0.65);';
-    const label = active ? 'EQUIPADA' : owned ? 'EQUIPAR' : `● ${s.price}`;
-    return `
-      <button data-board="${s.id}" type="button" class="shop-card" style="border-color:${active ? '#34d399' : 'rgba(255,255,255,0.18)'}">
-        <div style="width:64px;height:20px;border-radius:999px;background:linear-gradient(90deg, ${hex}, ${hex2});box-shadow:0 0 14px ${hex}"></div>
-        <div style="font-size:12px;font-weight:900;color:#fff;">${s.name}</div>
-        <span style="padding:4px 12px;border-radius:999px;font-size:12px;font-weight:900;${badgeStyle}">${label}</span>
-      </button>`;
-  }).join('');
-  ui.shopGrid.querySelectorAll('button[data-board]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.board;
-      const sk = BOARD_SKINS.find(x => x.id === id);
-      if (!sk) return;
-      if (save.ownedBoards.includes(id)) {
-        save.activeBoard = id; sfx.lane();
-      } else if (save.coins >= sk.price) {
-        save.coins -= sk.price;
-        save.ownedBoards.push(id);
-        save.activeBoard = id;
-        sfx.buy();
-        showToast(`🛹 ${sk.name}!`, '#4ade80');
-      } else {
-        sfx.stumble(); return;
-      }
-      persist(); applyBoardSkin(); renderShop(); syncMeta();
+  if (ui.shopTabs) {
+    ui.shopTabs.querySelectorAll('button[data-tab]').forEach(btn => {
+      const active = btn.dataset.tab === shopTab;
+      btn.style.background = active ? '#fbbf24' : 'rgba(15,23,42,0.72)';
+      btn.style.color = active ? '#0f172a' : '#e2e8f0';
+      btn.style.borderColor = active ? '#fde047' : 'rgba(255,255,255,0.18)';
     });
-  });
+  }
+  if (ui.missionsSection) ui.missionsSection.classList.toggle('hidden', shopTab === 'ach');
+
+  if (shopTab === 'boards') {
+    ui.shopGrid.className = 'shop-grid-std';
+    ui.shopGrid.innerHTML = BOARD_SKINS.map(s => {
+      const owned = save.ownedBoards.includes(s.id);
+      const active = save.activeBoard === s.id;
+      const hex = '#' + s.deck.toString(16).padStart(6, '0');
+      const hex2 = '#' + s.trim.toString(16).padStart(6, '0');
+      const badgeStyle = active
+        ? 'background:#10b981;color:#fff;'
+        : owned
+          ? 'background:#0ea5e9;color:#fff;'
+          : save.coins >= s.price ? 'background:#fbbf24;color:#0f172a;' : 'background:rgba(255,255,255,0.16);color:rgba(255,255,255,0.65);';
+      const label = active ? 'EQUIPADA' : owned ? 'EQUIPAR' : `● ${s.price}`;
+      return `
+        <button data-board="${s.id}" type="button" class="shop-card" style="border-color:${active ? '#34d399' : 'rgba(255,255,255,0.18)'}">
+          <div style="width:64px;height:20px;border-radius:999px;background:linear-gradient(90deg, ${hex}, ${hex2});box-shadow:0 0 14px ${hex}"></div>
+          <div style="font-size:12px;font-weight:900;color:#fff;">${s.name}</div>
+          <span style="padding:4px 12px;border-radius:999px;font-size:12px;font-weight:900;${badgeStyle}">${label}</span>
+        </button>`;
+    }).join('');
+    ui.shopGrid.querySelectorAll('button[data-board]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.board;
+        const sk = BOARD_SKINS.find(x => x.id === id);
+        if (!sk) return;
+        if (save.ownedBoards.includes(id)) {
+          save.activeBoard = id; sfx.lane();
+        } else if (save.coins >= sk.price) {
+          save.coins -= sk.price;
+          save.ownedBoards.push(id);
+          save.activeBoard = id;
+          sfx.buy();
+          showToast(`🛹 ${sk.name}!`, '#4ade80');
+          checkAchievements();
+        } else {
+          sfx.stumble(); return;
+        }
+        persist(); applyBoardSkin(); renderShop(); syncMeta();
+      });
+    });
+  } else if (shopTab === 'chars') {
+    ui.shopGrid.className = 'shop-grid-std';
+    ui.shopGrid.innerHTML = CHARACTER_SKINS.map(c => {
+      const owned = save.ownedChars.includes(c.id);
+      const active = save.activeChar === c.id;
+      const badgeStyle = active
+        ? 'background:#10b981;color:#fff;'
+        : owned
+          ? 'background:#0ea5e9;color:#fff;'
+          : save.coins >= c.price ? 'background:#fbbf24;color:#0f172a;' : 'background:rgba(255,255,255,0.16);color:rgba(255,255,255,0.65);';
+      const label = active ? 'ATIVO' : owned ? 'USAR' : `● ${c.price}`;
+      return `
+        <button data-char="${c.id}" type="button" class="shop-card" style="border-color:${active ? '#34d399' : 'rgba(255,255,255,0.18)'}">
+          <div style="width:44px;height:44px;border-radius:999px;background:${c.preview};border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.35);"></div>
+          <div style="font-size:12px;font-weight:900;color:#fff;">${c.name}</div>
+          <span style="padding:4px 12px;border-radius:999px;font-size:12px;font-weight:900;${badgeStyle}">${label}</span>
+        </button>`;
+    }).join('');
+    ui.shopGrid.querySelectorAll('button[data-char]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.char;
+        const ch = CHARACTER_SKINS.find(x => x.id === id);
+        if (!ch) return;
+        if (save.ownedChars.includes(id)) {
+          save.activeChar = id; sfx.lane();
+        } else if (save.coins >= ch.price) {
+          save.coins -= ch.price;
+          save.ownedChars.push(id);
+          save.activeChar = id;
+          sfx.buy();
+          showToast(`✨ ${ch.name}!`, '#67e8f9');
+        } else {
+          sfx.stumble(); return;
+        }
+        persist(); applyCharacterSkin(); renderShop(); syncMeta();
+      });
+    });
+  } else if (shopTab === 'upgrades') {
+    ui.shopGrid.className = 'shop-grid-list';
+    ui.shopGrid.innerHTML = UPGRADE_DEFS.map(u => {
+      const lv = Math.min(5, Math.max(0, (save.upgrades && save.upgrades[u.key]) || 0));
+      const cost = lv < 5 ? UPGRADE_COSTS[lv] : 0;
+      const canBuy = lv < 5 && save.coins >= cost;
+      const pips = Array.from({ length: 5 }, (_, i) =>
+        `<span style="display:inline-block;width:14px;height:6px;border-radius:3px;background:${i < lv ? u.color : 'rgba(255,255,255,0.2)'};"></span>`
+      ).join('');
+      return `
+        <button data-upg="${u.key}" type="button" class="shop-card" style="flex-direction:row;justify-content:space-between;align-items:center;padding:10px 12px;text-align:left;width:100%;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:22px;">${u.icon}</span>
+            <div>
+              <div style="font-size:13px;font-weight:900;color:#fff;">${u.name} <span style="color:#bae6fd;font-size:11px;">(${powDur(u.key)}s)</span></div>
+              <div style="display:flex;gap:3px;margin-top:4px;">${pips}</div>
+            </div>
+          </div>
+          <span style="padding:5px 11px;border-radius:999px;font-size:12px;font-weight:900;white-space:nowrap;${lv >= 5 ? 'background:#10b981;color:#fff;' : canBuy ? 'background:#fbbf24;color:#0f172a;' : 'background:rgba(255,255,255,0.16);color:rgba(255,255,255,0.65);'}">${lv >= 5 ? 'MÁX' : `● ${cost}`}</span>
+        </button>`;
+    }).join('');
+    ui.shopGrid.querySelectorAll('button[data-upg]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.upg;
+        const lv = Math.min(5, Math.max(0, (save.upgrades && save.upgrades[key]) || 0));
+        if (lv >= 5) return;
+        const cost = UPGRADE_COSTS[lv];
+        if (save.coins < cost) { sfx.stumble(); return; }
+        save.coins -= cost;
+        save.upgrades[key] = lv + 1;
+        sfx.upgrade();
+        showToast(`🔧 Nível ${lv + 1}!`, '#4ade80');
+        checkAchievements();
+        persist(); renderShop(); syncMeta();
+      });
+    });
+  } else {
+    ui.shopGrid.className = 'shop-grid-list';
+    ui.shopGrid.innerHTML = ACHIEVEMENTS.map(a => {
+      const done = save.achievements.includes(a.id);
+      return `
+        <div class="mission-row" style="border-color:${done ? '#34d399' : 'rgba(255,255,255,0.14)'};opacity:${done ? '1' : '0.8'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-size:18px;">${a.icon}</span>
+              <div>
+                <div style="font-size:12px;font-weight:900;color:#fff;">${a.label}</div>
+                <div style="font-size:11px;color:#cbd5e1;">${a.desc}</div>
+              </div>
+            </div>
+            <span class="mono" style="font-size:11px;font-weight:900;white-space:nowrap;padding:3px 8px;border-radius:999px;${done ? 'background:#10b981;color:#fff;' : 'background:rgba(255,255,255,0.14);color:#fde047;'}">${done ? '✓ OK' : `+${a.reward}`}</span>
+          </div>
+        </div>`;
+    }).join('');
+  }
 }
 
 // ================== FLUXO ==================
@@ -600,15 +839,17 @@ function syncMeta() {
   ui.bestStart.textContent = save.best.toLocaleString('pt-BR');
   ui.bestHud.textContent = save.best.toLocaleString('pt-BR');
   ui.boardCount.textContent = boardsLeft;
+  updateDailyBtn();
   renderMissions(ui.missionsPanel);
 }
 
 function resetRun() {
   if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
+  if (countUpRaf) { cancelAnimationFrame(countUpRaf); countUpRaf = null; }
   clearEntities();
   distance = 0; score = 0; runCoins = 0; speed = BASE_SPEED; playElapsed = 0;
   revivedThisRun = false; coinsBankedForRun = 0; lastDistMission = 0;
-  lastStrideSign = 1; lastWarnSec = -1;
+  lastStrideSign = 1; lastWarnSec = -1; lastZoneIdx = 0; tunnelPlayed = false;
   boardsLeft = 3; trauma = 0; hitStop = 0; shockTimer = 0; vignetteTimer = 0;
   camBank = 0; recordCelebrated = false; startBest = save.best;
   bufferedAction = null; bufferTimer = 0; lastPat = -1;
@@ -621,7 +862,7 @@ function resetRun() {
   state.lane = 0; state.prevLane = 0; state.x = 0; state.laneVel = 0;
   state.y = 0; state.vy = 0; state.groundY = 0; state.airborne = false; state.coyote = 0;
   state.rolling = 0; state.rollQueued = false; state.stumble = 0; state.invuln = 0;
-  state.guardDist = 3.5; state.runPhase = 0;
+  state.guardDist = 4.2; state.runPhase = 0;
   state.squashX = 1; state.squashY = 1;
   state.board = 0; state.magnet = 0; state.sneakers = 0; state.jetpack = 0; state.doublePts = 0;
   heroine.setSuperShoes(false);
@@ -647,6 +888,7 @@ function startGame() {
   ui.gameOverOverlay.classList.add('hidden');
   ui.shopOverlay.classList.add('hidden');
   ui.hud.style.opacity = '1';
+  checkAchievements();
   showToast('VAI!', '#4ade80');
 }
 
@@ -662,6 +904,7 @@ function togglePause() {
 
 function goMenu() {
   if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
+  if (countUpRaf) { cancelAnimationFrame(countUpRaf); countUpRaf = null; }
   mode = 'menu'; state.mode = 'menu'; sfx.stopBeat();
   ui.hud.style.opacity = '0';
   ui.pauseOverlay.classList.add('hidden'); ui.gameOverOverlay.classList.add('hidden');
@@ -676,9 +919,10 @@ function reviveRun() {
   revivedThisRun = true;
   persist();
   if (gameOverTimer) { clearTimeout(gameOverTimer); gameOverTimer = null; }
+  if (countUpRaf) { cancelAnimationFrame(countUpRaf); countUpRaf = null; }
   ui.gameOverOverlay.classList.add('hidden');
   mode = 'playing'; state.mode = 'playing';
-  state.invuln = 2.4; state.stumble = 0; state.guardDist = 4.5;
+  state.invuln = 2.4; state.stumble = 0; state.guardDist = 4.6;
   state.rolling = 0; state.rollQueued = false; state.vy = 0;
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
@@ -696,7 +940,7 @@ function reviveRun() {
   shockTimer = 0.52;
   sfx.revive();
   sfx.startBeat();
-  burst(state.x, state.y + 1.0, 0, 0x38bdf8, 22, 8.5, 0.95);
+  confetti(state.x, state.y + 1.1, 0, 24);
   showToast('🛟 SALVO!', '#67e8f9');
   syncMeta();
 }
@@ -704,23 +948,25 @@ function reviveRun() {
 function gameOver(reason) {
   mode = 'gameover'; state.mode = 'gameover';
   sfx.stopBeat(); sfx.crash(); addTrauma(0.9); hitStop = 0.09;
-  state.guardDist = Math.min(state.guardDist, 1.35);
+  state.guardDist = Math.min(state.guardDist, 1.45);
   state.squashX = 1.28; state.squashY = 0.74;
   flashVignette('rgba(239,68,68,0.5)', 0.42);
   burst(state.x, state.y + 1.1, 0, 0xfde047, 22, 8.5, 1.0);
 
   const finalScore = Math.floor(score);
+  const finalDist = Math.floor(distance);
   const isRec = finalScore > save.best;
   if (isRec) save.best = finalScore;
   const deltaCoins = Math.max(0, runCoins - coinsBankedForRun);
   save.coins += deltaCoins;
   coinsBankedForRun = runCoins;
+  checkAchievements();
   persist();
 
-  ui.endScore.textContent = finalScore.toLocaleString('pt-BR');
-  ui.endCoins.textContent = runCoins.toLocaleString('pt-BR');
+  ui.endScore.textContent = '0';
+  ui.endCoins.textContent = '0';
+  ui.endDist.textContent = '0 m';
   ui.endBest.textContent = save.best.toLocaleString('pt-BR');
-  ui.endDist.textContent = `${Math.floor(distance)} m`;
   ui.endSpeed.textContent = `${Math.round(speed * 2.1)} km/h`;
   ui.endBank.textContent = `Banco: ${save.coins.toLocaleString('pt-BR')}`;
   ui.crashReason.textContent = reason;
@@ -731,8 +977,22 @@ function gameOver(reason) {
   }
   renderMissions(ui.endMissions);
   gameOverTimer = setTimeout(() => {
-    if (mode === 'gameover') ui.gameOverOverlay.classList.remove('hidden');
-  }, 480);
+    if (mode !== 'gameover') return;
+    ui.gameOverOverlay.classList.remove('hidden');
+    const t0 = performance.now();
+    const dur = 520;
+    const step = (now) => {
+      if (mode !== 'gameover') return;
+      const p = Math.min(1, (now - t0) / dur);
+      const ease = 1 - Math.pow(1 - p, 3);
+      ui.endScore.textContent = Math.round(finalScore * ease).toLocaleString('pt-BR');
+      ui.endCoins.textContent = Math.round(runCoins * ease).toLocaleString('pt-BR');
+      ui.endDist.textContent = `${Math.round(finalDist * ease)} m`;
+      if (p < 1) countUpRaf = requestAnimationFrame(step);
+      else countUpRaf = null;
+    };
+    countUpRaf = requestAnimationFrame(step);
+  }, 460);
 }
 
 // ================== AÇÕES COM INPUT BUFFER & COYOTE TIME ==================
@@ -921,6 +1181,29 @@ ui.musicBtn.addEventListener('click', () => {
 ui.openShopBtn.addEventListener('click', () => { renderShop(); ui.shopOverlay.classList.remove('hidden'); });
 ui.endShopBtn.addEventListener('click', () => { renderShop(); ui.shopOverlay.classList.remove('hidden'); });
 ui.closeShopBtn.addEventListener('click', () => ui.shopOverlay.classList.add('hidden'));
+if (ui.shopTabs) {
+  ui.shopTabs.querySelectorAll('button[data-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      shopTab = btn.dataset.tab;
+      sfx.lane();
+      renderShop();
+    });
+  });
+}
+if (ui.dailyBtn) {
+  ui.dailyBtn.addEventListener('click', () => {
+    if (!canClaimDaily()) return;
+    const amt = dailyRewardAmount();
+    save.coins += amt;
+    save.lastDaily = todayKey();
+    save.dailyStreak = (save.dailyStreak || 0) + 1;
+    persist();
+    sfx.daily();
+    confetti(0, 1.4, 0, 28);
+    showToast(`🎁 +${amt} MOEDAS!`, '#fde047');
+    syncMeta();
+  });
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'playing') togglePause(); });
 
 // ================== CICLO DE ILUMINAÇÃO (Dia → Pôr do sol → Noite neon) ==================
@@ -946,6 +1229,8 @@ function updateAtmosphere() {
     rimLight.intensity = 0.52 + t * 0.28;
     env.sun.position.y = 68 - t * 38;
     env.lampMat.color.copy(cLampDay);
+    if (env.moteMat) env.moteMat.color.copy(cLampDay);
+    if (env.tunTrimMat) env.tunTrimMat.color.setHex(0x38bdf8);
     for (const bm of env.bMats) bm.emissiveIntensity = 0.08 + t * 0.52;
   } else if (ph < 2) {
     const t = ph - 1;
@@ -959,6 +1244,8 @@ function updateAtmosphere() {
     rimLight.intensity = 0.8 + t * 0.35;
     env.sun.position.y = 30 - t * 20;
     env.lampMat.color.copy(cLampDay).lerp(cLampNight, t);
+    if (env.moteMat) env.moteMat.color.copy(cLampDay).lerp(cLampNight, t);
+    if (env.tunTrimMat) env.tunTrimMat.color.setHex(t > 0.5 ? 0xf472b6 : 0xfb923c);
     for (const bm of env.bMats) bm.emissiveIntensity = 0.6 + t * 0.45;
   } else {
     const t = ph - 2;
@@ -972,6 +1259,8 @@ function updateAtmosphere() {
     rimLight.intensity = 1.15 - t * 0.63;
     env.sun.position.y = 10 + t * 58;
     env.lampMat.color.copy(cLampNight).lerp(cLampDay, t);
+    if (env.moteMat) env.moteMat.color.copy(cLampNight).lerp(cLampDay, t);
+    if (env.tunTrimMat) env.tunTrimMat.color.setHex(t > 0.5 ? 0x38bdf8 : 0x22d3ee);
     for (const bm of env.bMats) bm.emissiveIntensity = 1.05 - t * 0.97;
   }
   env.sunHalo.position.copy(env.sun.position);
@@ -1400,13 +1689,15 @@ function update(rawDt) {
   renderPowHud();
 }
 
+function diffSpeedRatio(spd) { return Math.max(0, Math.min(1, (spd - BASE_SPEED) / (MAX_SPEED - BASE_SPEED))); }
+
 let lastPowSig = '';
 function renderPowHud() {
   const items = [
-    { k: 'jet', i: '🚀', l: 'JET', t: state.jetpack, m: 7.5, c: 'bg-orange-400' },
-    { k: 'mag', i: '🧲', l: 'IMÃ', t: state.magnet, m: 11, c: 'bg-rose-400' },
-    { k: 'snk', i: '👟', l: 'TÊNIS', t: state.sneakers, m: 11, c: 'bg-emerald-400' },
-    { k: 'dbl', i: '⭐', l: '2x', t: state.doublePts, m: 13, c: 'bg-amber-300' },
+    { k: 'jet', i: '🚀', l: 'JET', t: state.jetpack, m: powDur('jetpack'), c: 'bg-orange-400' },
+    { k: 'mag', i: '🧲', l: 'IMÃ', t: state.magnet, m: powDur('magnet'), c: 'bg-rose-400' },
+    { k: 'snk', i: '👟', l: 'TÊNIS', t: state.sneakers, m: powDur('sneakers'), c: 'bg-emerald-400' },
+    { k: 'dbl', i: '⭐', l: '2x', t: state.doublePts, m: powDur('double'), c: 'bg-amber-300' },
     { k: 'brd', i: '🛡️', l: 'PRANCHA', t: state.board, m: 26, c: 'bg-cyan-300' },
   ].filter(x => x.t > 0);
   const sig = items.map(x => `${x.k}:${Math.ceil(x.t * 4)}`).join('|');

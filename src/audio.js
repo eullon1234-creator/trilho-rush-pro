@@ -225,4 +225,29 @@ export class SoundEngine {
   warnTick() {
     this.tone(880, 660, 0.06, 'sine', 0.045);
   }
+  mystery() {
+    this.tone(523.25, 659.25, 0.09, 'triangle', 0.09, 0);
+    this.tone(783.99, 1046.5, 0.11, 'triangle', 0.095, 0.07);
+    this.tone(1318.5, 1567.9, 0.22, 'sine', 0.09, 0.15);
+  }
+  upgrade() {
+    this.tone(440, 660, 0.08, 'triangle', 0.085, 0);
+    this.tone(660, 990, 0.12, 'triangle', 0.095, 0.06);
+    this.tone(990, 1320, 0.2, 'sine', 0.09, 0.12);
+  }
+  achievement() {
+    this.tone(523.25, 523.25, 0.08, 'triangle', 0.09, 0);
+    this.tone(659.25, 659.25, 0.08, 'triangle', 0.09, 0.07);
+    this.tone(783.99, 783.99, 0.08, 'triangle', 0.095, 0.14);
+    this.tone(1046.5, 1046.5, 0.12, 'triangle', 0.11, 0.21);
+    this.tone(1318.5, 1567.9, 0.28, 'sine', 0.1, 0.3);
+  }
+  daily() {
+    this.tone(659.25, 880, 0.1, 'triangle', 0.095, 0);
+    this.tone(880, 1174.7, 0.14, 'triangle', 0.1, 0.08);
+    this.tone(1174.7, 1567.9, 0.22, 'sine', 0.095, 0.17);
+  }
+  tunnelWhoosh() {
+    this.noise(0.28, 0.04, 480, 'bandpass');
+  }
 }

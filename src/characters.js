@@ -9,6 +9,12 @@ export const BOARD_SKINS = [
   { id: 'gelo',   name: 'Gelo Ártico',  price: 650, deck: 0x38bdf8, trim: 0xe0f2fe, glow: 0x7dd3fc },
 ];
 
+export const CHARACTER_SKINS = [
+  { id: 'luna', name: 'Luna Clássica', price: 0,   shirt: 0xd1902d, showPrint: true,  hair: 0x2a1e1a, hairHi: 0x47332b, pants: 0xffffff, cuff: 0x1f3f63, shoe: 0x2563eb, stripe: 0xfacc15, pack: 0x0ea5e9, accent: 0xfde047, preview: 'linear-gradient(135deg,#dfa039,#2563eb)' },
+  { id: 'bia',  name: 'Bia Cyber',     price: 220, shirt: 0x0891b2, showPrint: false, hair: 0x3b1d5e, hairHi: 0x9333ea, pants: 0x1e293b, cuff: 0x06b6d4, shoe: 0xec4899, stripe: 0x67e8f9, pack: 0xdb2777, accent: 0x22d3ee, preview: 'linear-gradient(135deg,#06b6d4,#ec4899)' },
+  { id: 'kai',  name: 'Kai Solar',     price: 380, shirt: 0xdc2626, showPrint: false, hair: 0x1c1917, hairHi: 0x44403c, pants: 0x334155, cuff: 0xf97316, shoe: 0xf59e0b, stripe: 0xfef08a, pack: 0xfacc15, accent: 0xf87171, preview: 'linear-gradient(135deg,#ef4444,#facc15)' },
+];
+
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({
     color,
@@ -30,8 +36,8 @@ function makeCapsuleLimb(topR, botR, len, material, cast = true) {
 /**
  * Heroína 3D articulada inspirada fielmente na foto enviada:
  * - Pele morena clara quente, olhos castanhos expressivos, bochechas rosadas
- * - Cabelo liso longo escuro com repicado lateral + rabo/mechas em 3 segmentos com física de balanço!
- * - Regata mostarda "Fé, hoje e sempre." + florzinha amarela
+ * - Cabelo liso longo escuro com brilho sedoso suave (sem aspecto plástico!) + mochila estilosa
+ * - Regata mostarda "Fé, hoje e sempre." + florzinha amarela (skins alternativas na loja!)
  * - Calça jeans azul escura jogger, tênis branco/azul/amarelo e unhas azul-ardósia
  * - Jetpack duplo com chamas + Prancha 3D personalizável!
  */
@@ -40,17 +46,19 @@ export function buildHeroine(tex) {
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const skinMat = mat(0xd89d72, { roughness: 0.58 });
-  const hairMat = mat(0x231b18, { roughness: 0.34, metalness: 0.14 });
-  const hairHiMat = mat(0x3a2c26, { roughness: 0.28, metalness: 0.2 });
+  const skinMat = mat(0xd89d72, { roughness: 0.62 });
+  const hairMat = mat(0x2a1e1a, { roughness: 0.72, metalness: 0.04 });
+  const hairHiMat = mat(0x47332b, { roughness: 0.66, metalness: 0.06 });
   const nailMat = mat(0x4b6e8c, { roughness: 0.25, metalness: 0.22 });
-  const jeansMat = mat(0xffffff, { map: tex.denim, roughness: 0.78 });
-  const cuffMat = mat(0x1f3f63, { roughness: 0.8 });
-  const shirtPlainMat = mat(0xd1902d, { roughness: 0.72 });
-  const shirtFrontMat = mat(0xffffff, { map: tex.shirtFront, roughness: 0.7 });
-  const shoeWhite = mat(0xf8fafc, { roughness: 0.38 });
-  const shoeBlue = mat(0x2563eb, { roughness: 0.36 });
+  const jeansMat = mat(0xffffff, { map: tex.denim, roughness: 0.8 });
+  const cuffMat = mat(0x1f3f63, { roughness: 0.82 });
+  const shirtPlainMat = mat(0xd1902d, { roughness: 0.76 });
+  const shirtFrontMat = mat(0xffffff, { map: tex.shirtFront, roughness: 0.72 });
+  const shoeWhite = mat(0xf8fafc, { roughness: 0.42 });
+  const shoeBlue = mat(0x2563eb, { roughness: 0.4 });
   const shoeYellow = mat(0xfacc15, { roughness: 0.35 });
+  const packBodyMat = mat(0x0ea5e9, { roughness: 0.48, metalness: 0.14 });
+  const packAccentMat = mat(0xfde047, { roughness: 0.34, metalness: 0.2, emissive: 0xfde047, emissiveIntensity: 0.18 });
   const sneakerGlowMat = mat(0x4ade80, { emissive: 0x22c55e, emissiveIntensity: 0.8, roughness: 0.2 });
 
   // Quadril (origem da animação vertical/giro)
@@ -84,6 +92,22 @@ export function buildHeroine(tex) {
   shirtPatch.scale.set(1.055, 1, 0.79);
   torso.add(shirtPatch);
 
+  // Mochila urbana compacta nas costas (dá silhueta rica durante a corrida!)
+  const backpack = new THREE.Group();
+  backpack.position.set(0, 0.3, -0.2);
+  const packMain = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.14), packBodyMat);
+  packMain.castShadow = true;
+  backpack.add(packMain);
+  const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.05), packAccentMat);
+  packPocket.position.set(0, -0.07, -0.085);
+  backpack.add(packPocket);
+  for (const s of [-0.14, 0.14]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.24), packBodyMat);
+    strap.position.set(s, 0.06, 0.14);
+    backpack.add(strap);
+  }
+  torso.add(backpack);
+
   // Pescoço
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.18, 12), skinMat);
   neck.position.y = 0.6;
@@ -102,7 +126,7 @@ export function buildHeroine(tex) {
 
   // Rosto mapeado exatamente no hemisfério +Z (phi = PI/2 no Three.js!)
   const faceGeo = new THREE.SphereGeometry(0.312, 22, 16, Math.PI * 0.22, Math.PI * 0.56, Math.PI * 0.26, Math.PI * 0.5);
-  const faceMesh = new THREE.Mesh(faceGeo, mat(0xffffff, { map: tex.face, roughness: 0.48 }));
+  const faceMesh = new THREE.Mesh(faceGeo, mat(0xffffff, { map: tex.face, roughness: 0.52 }));
   faceMesh.scale.set(0.98, 1.02, 0.94);
   headGroup.add(faceMesh);
 
@@ -113,7 +137,7 @@ export function buildHeroine(tex) {
   blinkMesh.visible = false;
   headGroup.add(blinkMesh);
 
-  // Topo do cabelo bem arredondado sem frestas na lateral/trás
+  // Topo do cabelo bem arredondado sem frestas na lateral/trás (fosco sedoso!)
   const hairCap = new THREE.Mesh(
     new THREE.SphereGeometry(0.326, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.54),
     hairMat
@@ -131,7 +155,13 @@ export function buildHeroine(tex) {
   hairBackCrown.castShadow = true;
   headGroup.add(hairBackCrown);
 
-  // Mechas laterais suaves afinando em direção aos ombros (sem efeito tubo grosso!)
+  // Tiara/faixa estilosa sobre o topo do cabelo (quebra o visual escuro de costas sem atravessar o cabelo!)
+  const hairAccent = new THREE.Mesh(new THREE.TorusGeometry(0.312, 0.026, 8, 24, Math.PI * 1.15), packAccentMat);
+  hairAccent.position.set(0, 0.04, 0.01);
+  hairAccent.rotation.set(Math.PI * 0.42, 0, -Math.PI * 0.075);
+  headGroup.add(hairAccent);
+
+  // Mechas laterais suaves afinando em direção aos ombros
   for (const s of [-1, 1]) {
     const sideLock = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.34, 6, 10), hairMat);
     sideLock.position.set(s * 0.268, -0.1, 0.04);
@@ -147,13 +177,13 @@ export function buildHeroine(tex) {
     headGroup.add(earLock);
   }
 
-  // Cabelo traseiro liso e contínuo em 3 segmentos sobrepostos (sem vãos/panquecas!)
+  // Cabelo traseiro liso e contínuo em 3 segmentos sobrepostos
   const hairSegs = [];
   let hairParent = headGroup;
   const segSpecs = [
-    { rx: 0.275, ry: 0.26, rz: 0.13, y: -0.02, z: -0.175 },
-    { rx: 0.25,  ry: 0.25, rz: 0.11, y: -0.22, z: -0.015 },
-    { rx: 0.20,  ry: 0.21, rz: 0.09, y: -0.21, z: -0.01 },
+    { rx: 0.265, ry: 0.25, rz: 0.125, y: -0.04, z: -0.19 },
+    { rx: 0.23,  ry: 0.23, rz: 0.105, y: -0.21, z: -0.02 },
+    { rx: 0.175, ry: 0.19, rz: 0.085, y: -0.19, z: -0.012 },
   ];
   for (let i = 0; i < segSpecs.length; i++) {
     const sp = segSpecs[i];
@@ -170,11 +200,10 @@ export function buildHeroine(tex) {
     drape.castShadow = i === 0;
     piv.add(drape);
 
-    // Pequeno acabamento suave nos ombros/pontas para silhueta de anime/cartoon limpa
     if (i < 2) {
       for (const s of [-1, 1]) {
-        const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.055 - i * 0.01, 0.24, 5, 8), i === 0 ? hairMat : hairHiMat);
-        strand.position.set(s * (0.16 - i * 0.03), -sp.ry * 0.65, 0.01);
+        const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.052 - i * 0.01, 0.24, 5, 8), i === 0 ? hairMat : hairHiMat);
+        strand.position.set(s * (0.15 - i * 0.03), -sp.ry * 0.65, 0.01);
         strand.rotation.z = s * -0.05;
         piv.add(strand);
       }
@@ -368,10 +397,24 @@ export function buildHeroine(tex) {
     boardGlowMat.color.setHex(skin.glow);
   }
 
+  function setCharacterSkin(skin) {
+    shirtPlainMat.color.setHex(skin.shirt);
+    shirtPatch.visible = !!skin.showPrint;
+    hairMat.color.setHex(skin.hair);
+    hairHiMat.color.setHex(skin.hairHi);
+    jeansMat.color.setHex(skin.pants);
+    cuffMat.color.setHex(skin.cuff);
+    shoeBlue.color.setHex(skin.shoe);
+    shoeYellow.color.setHex(skin.stripe);
+    packBodyMat.color.setHex(skin.pack);
+    packAccentMat.color.setHex(skin.accent);
+    packAccentMat.emissive.setHex(skin.accent);
+  }
+
   return {
-    root, bodyPivot, hips, torso, headGroup, blinkMesh,
+    root, bodyPivot, hips, torso, headGroup, blinkMesh, backpack,
     hairSegs, armL, armR, legL, legR,
-    jetpack, flames, board, shadowBlob, invulnRing, magnetRing, setBoardSkin,
+    jetpack, flames, board, shadowBlob, invulnRing, magnetRing, setBoardSkin, setCharacterSkin,
     setSuperShoes(on) {
       legL.glowPad.visible = on;
       legR.glowPad.visible = on;
@@ -433,6 +476,7 @@ export function buildHeroine(tex) {
           hairSegs[i].rotation.z = Math.sin(time * 2 - i * 0.6) * 0.05;
         }
         jetpack.visible = false;
+        backpack.visible = true;
         board.visible = false;
         return;
       }
@@ -448,12 +492,14 @@ export function buildHeroine(tex) {
         armL.sh.rotation.set(-0.9, 0, -0.65); armL.elbow.rotation.x = -0.6;
         armR.sh.rotation.set(-0.9, 0, 0.65); armR.elbow.rotation.x = -0.6;
         jetpack.visible = false;
+        backpack.visible = true;
         board.visible = false;
         return;
       }
 
       // Em jogo, vira de costas correndo para -Z!
       jetpack.visible = state.jetpack > 0;
+      backpack.visible = state.jetpack <= 0;
       board.visible = state.board > 0;
       if (state.jetpack > 0) {
         flames.forEach((fl, idx) => {

@@ -382,8 +382,120 @@ export function createTextures(maxAniso = 4) {
     return finalizeTex(c, { clamp: true, maxAniso });
   })();
 
+  // 12. Face gravada da moeda (aro + estrela brilhante)
+  const coinFace = (() => {
+    const { c, ctx } = makeCanvas(128, 128);
+    const g = ctx.createRadialGradient(48, 42, 6, 64, 64, 62);
+    g.addColorStop(0, '#fef9c3');
+    g.addColorStop(0.45, '#facc15');
+    g.addColorStop(0.82, '#eab308');
+    g.addColorStop(1, '#a16207');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(64, 64, 62, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(64, 64, 50, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(64, 64, 45, 0, Math.PI * 2);
+    ctx.stroke();
+    // Estrela central em relevo
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 28 : 12;
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    return finalizeTex(c, { clamp: true, maxAniso });
+  })();
+
+  // 13. Outdoors urbanos neon para fachadas de prédios
+  function makeBillboard(title, sub, bg1, bg2, accent) {
+    const { c, ctx } = makeCanvas(256, 128);
+    const g = ctx.createLinearGradient(0, 0, 256, 128);
+    g.addColorStop(0, bg1);
+    g.addColorStop(1, bg2);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 248, 120);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(10, 10, 236, 36);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'italic 900 40px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 128, 54);
+    ctx.fillStyle = accent;
+    ctx.font = '900 22px system-ui, sans-serif';
+    ctx.fillText(sub, 128, 96);
+    return finalizeTex(c, { clamp: true, maxAniso });
+  }
+  const billboards = [
+    makeBillboard('TRILHO', 'RUSH 3D', '#0f172a', '#0284c7', '#fde047'),
+    makeBillboard('METRO', 'EXPRESSO', '#1e1b4b', '#db2777', '#67e8f9'),
+    makeBillboard('TURBO', 'PRANCHA+', '#064e3b', '#059669', '#fde047'),
+  ];
+
+  // 14. Barreira móvel listrada laranja/preta
+  const moveBar = (() => {
+    const { c, ctx } = makeCanvas(512, 160);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.fillStyle = '#0f172a';
+    for (let x = -80; x < 560; x += 84) {
+      ctx.beginPath();
+      ctx.moveTo(x, 160);
+      ctx.lineTo(x + 36, 0);
+      ctx.lineTo(x + 70, 0);
+      ctx.lineTo(x + 34, 160);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, 498, 146);
+    return finalizeTex(c, { clamp: true, maxAniso });
+  })();
+
+  // 15. Caixa surpresa dourada
+  const mysteryBox = (() => {
+    const { c, ctx } = makeCanvas(128, 128);
+    const g = ctx.createLinearGradient(0, 0, 128, 128);
+    g.addColorStop(0, '#c084fc');
+    g.addColorStop(0.5, '#7e22ce');
+    g.addColorStop(1, '#3b0764');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, 118, 118);
+    ctx.fillStyle = '#fde047';
+    ctx.font = '900 78px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 64, 68);
+    return finalizeTex(c, { clamp: true, maxAniso });
+  })();
+
   return {
     wallGraffiti, trains, track, shirtFront, face, denim,
     ramp, lowBar, highBar, buildingPalettes, leds, glow,
+    coinFace, billboards, moveBar, mysteryBox,
   };
 }
